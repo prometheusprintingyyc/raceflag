@@ -6,6 +6,9 @@ All notable changes to RaceFlag are documented here.
 
 ## [Unreleased]
 
+### Added
+- **Update RaceFlag over SSH from a Mac**: `tools/Update RaceFlag.command` does what the Windows tool does, for macOS. Double-click it in Finder (or run it with `bash` in Terminal); it uses only macOS's own bash, ssh and curl, and runs the same `raceflag-remote-update.sh` on the unit with the same messages. Options `--address`, `--tag`, `--user`, `--yes`, `--dry-run`. Only the unit's SSH host key is kept, in `~/Library/Application Support/RaceFlag/known_hosts`. Instructions in `tools/README-macOS.md`. Nothing on the unit or in the update path changes
+
 ---
 
 ## [0.2.35] - 2026-10-25
