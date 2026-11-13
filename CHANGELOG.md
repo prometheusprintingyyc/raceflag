@@ -9,6 +9,9 @@ All notable changes to RaceFlag are documented here.
 ### Added
 - **Update RaceFlag over SSH from a Mac**: `tools/Update RaceFlag.command` does what the Windows tool does, for macOS. Double-click it in Finder (or run it with `bash` in Terminal); it uses only macOS's own bash, ssh and curl, and runs the same `raceflag-remote-update.sh` on the unit with the same messages. Options `--address`, `--tag`, `--user`, `--yes`, `--dry-run`. Only the unit's SSH host key is kept, in `~/Library/Application Support/RaceFlag/known_hosts`. Instructions in `tools/README-macOS.md`. Nothing on the unit or in the update path changes
 
+### Fixed
+- **Replay survives reopening the page**: a replay keeps playing on the unit when the page is closed, but tapping **Replay** to get its controls back used to stop it without asking (the race list loader called `/api/replay/stop` first). The Replay button now only lists races when no replay is loaded, and a page opened while a replay is loading, ready, playing or paused goes straight to the Replay tab with its controls, the race name and (while loading) the Load percentage. The race list loader no longer stops anything. Page-only change (`app.js`); no API or update-path changes
+
 ---
 
 ## [0.2.35] - 2026-10-25

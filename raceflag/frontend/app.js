@@ -43,6 +43,9 @@ async function fetchState() {
 
 function updateUI(data) {
   const isActive = data.session && data.session.is_active;
+  // A replay keeps running on the unit with no page open: a page opened mid-replay
+  // goes straight to its controls instead of Live/Standings.
+  if (manualView === null && data.replay_mode) manualView = 'replay';
   const targetView = manualView || (isActive ? 'live' : 'standings');
   // Both 'live' and 'replay' render view-live content
   document.getElementById('view-live').classList.toggle('active', targetView === 'live' || targetView === 'replay');
@@ -61,6 +64,7 @@ function updateUI(data) {
   document.getElementById('replay-bar').style.display = isReplay ? 'flex' : 'none';
 
   const rs = data.replay_status || 'idle';
+  _syncReplayRows(isReplay, rs, data.replay_session_name || '');
   const autoLabel = document.getElementById('auto-label');
   if (autoLabel) {
     const rn = data.replay_session_name || '';
@@ -328,10 +332,20 @@ function _requestViewSwitch(view) {
 }
 
 document.getElementById('btn-live').addEventListener('click', () => _requestViewSwitch('live'));
-document.getElementById('btn-replay').addEventListener('click', () => {
+document.getElementById('btn-replay').addEventListener('click', async () => {
   manualView = 'replay';
-  fetchState();
-  _loadReplaySessions();
+  // Ask the unit, not the last poll: a replay started from another page, or before
+  // this page was opened, must be shown, not reset.
+  let active = replayMode;
+  try {
+    const resp = await fetch('/api/state');
+    if (resp.ok) {
+      const data = await resp.json();
+      updateUI(data);
+      active = !!data.replay_mode;
+    }
+  } catch (e) { /* fall back to the last poll */ }
+  if (!active) _loadReplaySessions();
 });
 document.getElementById('btn-standings').addEventListener('click', () => _requestViewSwitch('standings'));
 
@@ -991,15 +1005,48 @@ function _replayNeedsLogin() {
 }
 
 // ── Replay ──────────────────────────────────────────────────────────────────
+let _replayLoadInFlight = false;  // this page pressed Load and is showing its progress
+let _lastReplayStatus = null;
+
+// Keeps the replay rows right for a load or replay this page didn't start (opened
+// mid-replay, or started from another phone): race name on the ready row, the Load
+// button following a load in progress, and the race list back when it ends.
+function _syncReplayRows(isReplay, rs, name) {
+  const prev = _lastReplayStatus;
+  _lastReplayStatus = rs;
+  if (_replayLoadInFlight) return;
+  const chip = document.getElementById('replay-race-chip');
+  if (chip && name && rs !== 'idle') chip.textContent = name;
+  const btn = document.getElementById('btn-replay-load');
+  if (!btn) return;
+  if (rs === 'loading') {
+    btn.disabled = true;
+    if (!btn.textContent.startsWith('Loading')) btn.textContent = 'Loading…';
+    fetch('/api/replay/progress')
+      .then(r => r.json())
+      .then(p => {
+        if (!_replayLoadInFlight && p.status === 'loading') btn.textContent = `Loading ${p.percent}%`;
+      })
+      .catch(() => {});
+  } else if (prev === 'loading') {
+    btn.textContent = 'Load';
+    btn.disabled = !document.getElementById('replay-dropdown').value;
+  }
+  // Opened mid-replay, the race list was never fetched: fetch it once the replay ends.
+  if (rs === 'idle' && isReplay && !_replayListRequested) _loadReplaySessions();
+}
+
+let _replayListRequested = false;
+
 async function _loadReplaySessions() {
+  _replayListRequested = true;
   const dropdown = document.getElementById('replay-dropdown');
   if (!dropdown) return;
   dropdown.innerHTML = '<option value="">Loading races…</option>';
   const loadBtn = document.getElementById('btn-replay-load');
   loadBtn.textContent = 'Load';
   loadBtn.disabled = true;
-  // Always reset server replay state so the dropdown shows (not a stale Play button)
-  await fetch('/api/replay/stop', { method: 'POST' }).catch(() => {});
+  // Never stops a replay: only called when none is loaded (or one was just stopped).
   await fetchState();
   try {
     const resp = await fetch('/api/replay/sessions');
@@ -1030,6 +1077,7 @@ document.getElementById('btn-replay-load').addEventListener('click', async () =>
   const btn = document.getElementById('btn-replay-load');
   btn.textContent = 'Loading 0%';
   btn.disabled = true;
+  _replayLoadInFlight = true;
   // The load request answers when the download is done; meanwhile show its progress.
   let loading = true;
   const progressPoll = setInterval(async () => {
@@ -1043,7 +1091,7 @@ document.getElementById('btn-replay-load').addEventListener('click', async () =>
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ session_path: path, session_name: name }),
-    }).finally(() => { loading = false; clearInterval(progressPoll); });
+    }).finally(() => { loading = false; clearInterval(progressPoll); _replayLoadInFlight = false; });
     if (resp.status === 401) {
       _showReplayLoginNeeded();
       btn.textContent = 'Load';
