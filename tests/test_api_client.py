@@ -192,3 +192,44 @@ async def test_empty_current_calendar_waits_for_that_season_not_the_one_after(mo
 async def test_next_race_is_none_when_the_calendar_could_not_be_read(mocker, calendars):
     client = _calendar_client(mocker, calendars)
     assert await client.fetch_next_race() is None
+
+
+# ── Weekend sessions on the next race (feature 013) ──────────────────────────
+
+async def _next_race_with(mocker, extra: dict):
+    calendar = _calendar(2027, "2027-03-14")
+    calendar["MRData"]["RaceTable"]["Races"][0].update(extra)
+    client = _calendar_client(mocker, {"current": calendar})
+    return await client.fetch_next_race()
+
+
+@pytest.mark.asyncio
+async def test_next_race_lists_the_weekend_sessions_in_start_order(mocker):
+    race = await _next_race_with(mocker, {
+        "time": "07:00:00Z",
+        "FirstPractice": {"date": "2027-03-12", "time": "03:30:00Z"},
+        "Qualifying": {"date": "2027-03-13", "time": "07:00:00Z"},
+        "Sprint": {"date": "2027-03-13", "time": "03:00:00Z"},
+        "SprintQualifying": {"date": "2027-03-12", "time": "07:30:00Z"},
+    })
+    assert [s["name"] for s in race.sessions] == [
+        "Practice 1", "Sprint Qualifying", "Sprint", "Qualifying"]
+    assert race.sessions[0] == {"name": "Practice 1", "date": "2027-03-12", "time": "03:30:00Z"}
+
+
+@pytest.mark.asyncio
+async def test_session_without_a_time_keeps_its_date(mocker):
+    race = await _next_race_with(mocker, {
+        "SecondPractice": {"date": "2027-03-12"},
+        "ThirdPractice": {"date": "2027-03-13"},
+    })
+    assert race.sessions == [
+        {"name": "Practice 2", "date": "2027-03-12", "time": ""},
+        {"name": "Practice 3", "date": "2027-03-13", "time": ""},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_calendar_without_sessions_gives_an_empty_list(mocker):
+    race = await _next_race_with(mocker, {})
+    assert race.sessions == []

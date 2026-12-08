@@ -139,6 +139,8 @@ class NextRace:
     race_date: str = ""
     race_datetime_utc: str = ""
     awaiting_season: int = 0  # set, with no race, while that season's calendar has none to come
+    # The weekend's other sessions in start order: {"name", "date", "time"}; time may be "".
+    sessions: List[dict] = field(default_factory=list)
 
 
 @dataclass

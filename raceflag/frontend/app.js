@@ -174,13 +174,7 @@ function updateUI(data) {
   renderPositions(data.driver_positions || []);
   renderRCMessages(rcMsgs);
 
-  const nr = data.next_race || {};
-  document.getElementById('nr-flag').textContent = nr.country_flag || '';
-  document.getElementById('nr-name').textContent = nr.name || (nr.awaiting_season
-    ? `Season complete – ${nr.awaiting_season} calendar coming soon` : '—');
-  document.getElementById('nr-meta').textContent = nr.circuit ? `${nr.circuit} · Round ${nr.round_number}` : '';
-  document.getElementById('nr-date').textContent = nr.race_date || '';
-  updateCountdown(nr.race_datetime_utc || nr.race_date);
+  renderNextRace(data.next_race || {});
 
   renderDriverStandings(data.driver_standings || []);
   renderConstructorStandings(data.constructor_standings || []);
@@ -234,17 +228,55 @@ function renderConstructorStandings(standings) {
     </div>`).join('');
 }
 
-function updateCountdown(raceDateStr) {
+// ── Next Race card ──
+// All times are shown in the viewing device's own time zone and 12/24-hour style.
+function _nrTime(d) { return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+function _nrWeekday(d) { return d.toLocaleDateString(undefined, { weekday: 'long' }); }
+function _nrDate(d) { return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+
+function renderNextRace(nr, now = new Date()) {
+  document.getElementById('nr-flag').textContent = nr.country_flag || '';
+  document.getElementById('nr-name').textContent = nr.name || (nr.awaiting_season
+    ? `Season complete – ${nr.awaiting_season} calendar coming soon` : '—');
+  document.getElementById('nr-meta').textContent = nr.circuit ? `${nr.circuit} · Round ${nr.round_number}` : '';
+  const race = nr.race_datetime_utc ? new Date(nr.race_datetime_utc) : null;
+  document.getElementById('nr-date').textContent = race
+    ? `${_nrWeekday(race)} ${_nrDate(race)} · ${_nrTime(race)}` : (nr.race_date || '');
+  updateCountdown(nr.race_datetime_utc || nr.race_date, now);
+  renderSessions(nr.sessions || [], now);
+}
+
+function renderSessions(sessions, now) {
+  const days = new Map();  // local day heading → rows
+  let nextMarked = false;
+  for (const s of sessions) {
+    // Without a time, keep the calendar's date: parsed as local midnight, not UTC.
+    const start = new Date(s.time ? `${s.date}T${s.time}` : `${s.date}T00:00:00`);
+    let cls = '';
+    if (s.time && start <= now) cls = ' done';
+    else if (s.time && !nextMarked) { cls = ' next'; nextMarked = true; }
+    const tag = cls === ' next' ? '<span class="nr-next-tag">NEXT</span>' : '';
+    const day = `${_nrWeekday(start)} · ${_nrDate(start)}`;
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(`<div class="nr-session${cls}"><span>${s.name}${tag}</span>`
+      + `<span>${s.time ? _nrTime(start) : 'Time TBC'}</span></div>`);
+  }
+  const html = [...days].map(([day, rows]) =>
+    `<div class="nr-day"><div class="nr-day-title">${day}</div>${rows.join('')}</div>`).join('');
+  document.getElementById('nr-sessions').innerHTML =
+    html && `${html}<div class="nr-tz-note">Times shown in your local time</div>`;
+}
+
+function updateCountdown(raceDateStr, now = new Date()) {
   if (!raceDateStr) { document.getElementById('nr-countdown').textContent = ''; return; }
   try {
     const raceDate = new Date(raceDateStr);
-    const now = new Date();
     const diff = raceDate - now;
     if (diff <= 0) { document.getElementById('nr-countdown').textContent = 'Race day!'; return; }
     const d = Math.floor(diff / 86400000);
     const h = Math.floor((diff % 86400000) / 3600000);
     const m = Math.floor((diff % 3600000) / 60000);
-    document.getElementById('nr-countdown').textContent = `${d}d ${h}h ${m}m`;
+    document.getElementById('nr-countdown').textContent = `${d}D ${h}H ${m}M`;
   } catch (e) {}
 }
 

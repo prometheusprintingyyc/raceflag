@@ -9,6 +9,25 @@ from raceflag.state import (
 
 BASE_URL = "https://api.jolpi.ca/ergast"
 
+# Calendar fields for the weekend's sessions other than the Grand Prix
+_SESSION_NAMES = {
+    "FirstPractice": "Practice 1",
+    "SecondPractice": "Practice 2",
+    "ThirdPractice": "Practice 3",
+    "SprintQualifying": "Sprint Qualifying",
+    "Sprint": "Sprint",
+    "Qualifying": "Qualifying",
+}
+
+
+def _weekend_sessions(race: dict) -> list[dict]:
+    sessions = [
+        {"name": name, "date": race[key]["date"], "time": race[key].get("time", "")}
+        for key, name in _SESSION_NAMES.items()
+        if race.get(key, {}).get("date")
+    ]
+    return sorted(sessions, key=lambda s: (s["date"], s["time"]))
+
 
 def date_today() -> str:
     return date.today().isoformat()
@@ -94,6 +113,7 @@ class JolpicaClient:
                 round_number=int(race["round"]),
                 race_date=dt.strftime("%A %d %B %Y"),
                 race_datetime_utc=f"{race['date']}T{race_time}" if race_time else "",
+                sessions=_weekend_sessions(race),
             )
         except Exception:
             return None

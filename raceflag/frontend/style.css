@@ -128,8 +128,18 @@ body {
 .next-race-flag { font-size: 26px; line-height: 1; font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif; }
 .next-race-name { font-size: 16px; font-weight: 700; }
 .next-race-meta { font-size: 11px; color: #888; margin-top: 3px; }
-.next-race-date { font-size: 11px; color: #e10600; font-weight: 600; margin-top: 2px; }
-.next-race-countdown { font-size: 22px; font-weight: 700; color: #e10600; margin-top: 8px; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+.next-race-when { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; margin-top: 10px; }
+.next-race-date { font-size: 13px; font-weight: 600; }
+.next-race-countdown { font-size: 20px; font-weight: 700; color: #e10600; letter-spacing: 0.5px; font-variant-numeric: tabular-nums; }
+.next-race-countdown:not(:empty)::before { content: '–'; font-size: 13px; font-weight: 400; color: #8a8a8a; margin-right: 8px; }
+#nr-sessions:not(:empty) { margin-top: 12px; }
+.nr-day { border-top: 1px solid #2a2a2a; padding: 6px 0 2px; }
+.nr-day-title { font-size: 9px; text-transform: uppercase; letter-spacing: 1.5px; color: #a0a0a0; padding: 0 6px; }
+.nr-session { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.nr-session.done { color: #8a8a8a; }
+.nr-session.next { background: #241414; font-weight: 700; }
+.nr-next-tag { font-size: 9px; font-weight: 700; letter-spacing: 1px; color: #ff6b64; border: 1px solid #e10600; border-radius: 3px; padding: 1px 5px; margin-left: 8px; }
+.nr-tz-note { font-size: 10px; color: #8a8a8a; margin-top: 10px; }
 
 .view { display: none; }
 .view.active { display: block; }
