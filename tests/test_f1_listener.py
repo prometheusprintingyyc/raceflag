@@ -435,3 +435,48 @@ def test_session_end_clears_lights_out(monkeypatch, end_status):
     assert state.lights_out_at == 5000.0
     listener._handle_feed("SessionStatus", {"Status": end_status})
     assert state.lights_out_at is None
+
+
+# ── Pit exit open (feature 005) ──────────────────────────────────────────────
+
+def _pit_listener(track_status, session_type="Qualifying"):
+    from raceflag.state import SessionInfo
+    state = AppState()
+    state.set_session(SessionInfo(session_type=session_type))
+    state.set_track_status(track_status)
+    changes = []
+    return F1Listener(state=state, on_track_status_change=changes.append), state, changes
+
+
+def _rc(message):
+    return {"Messages": {"1": {"Message": message, "Flag": "GREEN"}}}
+
+
+@pytest.mark.parametrize("idle", ["unknown", "break", "finished"])
+def test_pit_exit_open_turns_an_idle_card_green(idle):
+    listener, state, changes = _pit_listener(idle)
+    listener._handle_feed("RaceControlMessages", _rc("GREEN LIGHT - PIT EXIT OPEN"))
+    assert state.track_status == "track_clear"
+    assert changes == ["track_clear"]
+
+
+@pytest.mark.parametrize("shown", ["track_clear", "yellow_flag", "red_flag", "checkered"])
+def test_pit_exit_open_changes_nothing_when_the_card_is_not_idle(shown):
+    listener, state, changes = _pit_listener(shown)
+    listener._handle_feed("RaceControlMessages", _rc("GREEN LIGHT - PIT EXIT OPEN"))
+    assert state.track_status == shown
+    assert changes == []
+
+
+def test_pit_exit_closed_changes_nothing():
+    listener, state, changes = _pit_listener("unknown")
+    listener._handle_feed("RaceControlMessages", _rc("PIT EXIT CLOSED"))
+    assert state.track_status == "unknown"
+    assert changes == []
+
+
+def test_pit_exit_open_in_a_snapshot_sets_status_without_a_flag_change():
+    listener, state, changes = _pit_listener("unknown")
+    listener._handle_feed("RaceControlMessages", _rc("GREEN LIGHT - PIT EXIT OPEN"), is_snapshot=True)
+    assert state.track_status == "track_clear"
+    assert changes == []

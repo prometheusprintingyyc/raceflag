@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from typing import Callable
 
@@ -30,21 +31,41 @@ REPLAY_STREAMS = [
 ]
 
 
+# HH:MM:SS.mmm, with a days prefix once a stream passes 24 h (D.HH:MM:SS.mmm)
+_TS_PREFIX = re.compile(r"(?:\d+\.)?\d\d:\d\d:\d\d\.\d{3}")
+
+# A race never goes this long without data, so anything before such a gap is an earlier session.
+_SESSION_GAP_S = 6 * 3600
+
+
 def _parse_ts(ts: str) -> float:
     h, m, s = ts.split(":")
-    return int(h) * 3600 + int(m) * 60 + float(s)
+    days, _, h = h.rpartition(".")
+    return int(days or 0) * 86400 + int(h) * 3600 + int(m) * 60 + float(s)
 
 
 def _parse_jsonstream_line(line: str) -> tuple[float, dict] | None:
     line = line.strip()
-    if not line or len(line) < 13:
+    match = _TS_PREFIX.match(line)
+    if match is None:
         return None
     try:
-        ts = _parse_ts(line[:12])
-        payload = json.loads(line[12:])
+        ts = _parse_ts(match.group())
+        payload = json.loads(line[match.end():])
         return ts, payload
     except (ValueError, json.JSONDecodeError):
         return None
+
+
+def _drop_earlier_session(
+    events: list[tuple[float, str, dict]],
+) -> list[tuple[float, str, dict]]:
+    """Drop everything before the last long gap in a time-sorted event list."""
+    for i in range(len(events) - 1, 0, -1):
+        if events[i][0] - events[i - 1][0] >= _SESSION_GAP_S:
+            logger.info("Dropped %d events from an earlier session", i)
+            return events[i:]
+    return events
 
 
 class F1LoginRequired(Exception):
@@ -212,6 +233,7 @@ class ReplayManager:
                 all_events.extend(result)
 
         all_events.sort(key=lambda x: x[0])
+        all_events = _drop_earlier_session(all_events)
 
         lights_out = self._find_lights_out(all_events)
 

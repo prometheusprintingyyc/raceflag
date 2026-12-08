@@ -5,9 +5,10 @@ import asyncio
 import logging
 import time
 
+from raceflag.state import IDLE_STATUSES
+
 logger = logging.getLogger(__name__)
 
-IDLE_STATUSES = frozenset({"unknown", "break", "finished"})
 TIMED_EFFECTS = {"track_clear": 30.0, "race_start": 30.0, "checkered": 30.0}
 RACE_SESSION_TYPES = frozenset({"race", "sprint"})
 
@@ -28,6 +29,9 @@ class FlagRouter:
         # Live flag changes since the last live race_start: (status, effective, received_at).
         # None until a live race_start; cleared by an idle status. Sync re-times these.
         self._live_log: list[tuple[str, str, float]] | None = None
+        # Arrival time of the newest change shown. Lowering the delay lets a later change
+        # overtake a waiting one, which must then not replace it (feature 003).
+        self._shown_at = float("-inf")
 
     def resolve(self, status: str) -> tuple[str, str | None]:
         """(status to display, effect to play) for a flag change; updates the race-start latch.
@@ -87,6 +91,7 @@ class FlagRouter:
         if effective is None:
             # Repeated lights-out: update the page (after the delay), play nothing new.
             if delay <= 0:
+                self._shown_at = received_at
                 state.set_display_track_status(status)
             else:
                 self._schedule(status, effective, delay, received_at)
@@ -107,6 +112,7 @@ class FlagRouter:
                 self._led.trigger(effective)
 
         if delay <= 0:
+            self._shown_at = received_at
             state.set_display_track_status(status)
             if status in IDLE_STATUSES:
                 self._led.set_idle(True)
@@ -120,6 +126,10 @@ class FlagRouter:
         # items queued during the delay window (e.g. a yellow flag that arrived while
         # waiting to fire track_clear) are preserved.
         await asyncio.sleep(delay)
+        if received_at < self._shown_at:
+            logger.info("Skipping late flag change: %s (a newer one is already shown)", status)
+            return
+        self._shown_at = received_at
         self._state.set_display_track_status(status)
         if status in IDLE_STATUSES:
             self._led.set_idle(True)
@@ -133,6 +143,7 @@ class FlagRouter:
             task.cancel()
         self._pending.clear()
         self._led.set_delay(delay)
+        self._shown_at = float("-inf")  # the changes since lights-out are shown again
         self._state.set_display_track_status("track_clear")
         # Full flush: every flag that arrived after lights-out is re-added below.
         self._led.trigger_timed("race_start", TIMED_EFFECTS["race_start"], flush_before=None)

@@ -368,3 +368,46 @@ def test_idle_status_sets_idle():
     router.on_flag_change("finished")
     assert state.display_track_status == "finished"
     led.set_idle.assert_called_once_with(True)
+
+
+# ── Lowering the delay while changes wait (feature 003) ──────────────────────
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("older", ["track_clear", "yellow_flag", "finished"])
+async def test_waiting_change_older_than_one_already_shown_is_skipped(older):
+    router, state, led = _router(delay=0.05)
+    router.on_flag_change(older)
+    await asyncio.sleep(0.02)
+    router._config.delay_seconds = 0.0
+    router.on_flag_change("red_flag")
+    led.reset_mock()
+    await asyncio.sleep(0.1)
+    assert state.display_track_status == "red_flag"
+    led.trigger_timed.assert_not_called()
+    led.set_idle.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_older_change_is_skipped_when_the_newer_one_also_waited():
+    router, state, led = _router(delay=0.2)
+    router.on_flag_change("track_clear")
+    await asyncio.sleep(0.02)
+    router._config.delay_seconds = 0.02
+    router.on_flag_change("yellow_flag")
+    await asyncio.sleep(0.3)
+    assert state.display_track_status == "yellow_flag"
+    led.trigger_timed.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_sync_replays_changes_that_were_already_shown():
+    router, state, _ = _router(delay=0.01)
+    router.on_flag_change("race_start")
+    await asyncio.sleep(0.02)
+    router.on_flag_change("yellow_flag")
+    await asyncio.sleep(0.04)
+    assert state.display_track_status == "yellow_flag"
+    router.sync(0.1)
+    assert state.display_track_status == "track_clear"
+    await asyncio.sleep(0.15)
+    assert state.display_track_status == "yellow_flag"

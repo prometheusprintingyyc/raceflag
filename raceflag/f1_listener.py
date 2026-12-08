@@ -12,7 +12,7 @@ import websockets
 
 from raceflag.state import (
     AppState, WeatherInfo, RaceControlMessage, SessionInfo, DriverPosition,
-    TRACK_STATUS_MAP, FLAG_COLORS, TEAM_COLORS, COUNTRY_FLAGS,
+    TRACK_STATUS_MAP, FLAG_COLORS, TEAM_COLORS, COUNTRY_FLAGS, IDLE_STATUSES,
 )
 
 logger = logging.getLogger(__name__)
@@ -253,6 +253,12 @@ class F1Listener:
                         self._state.set_track_status("checkered")
                         if self._on_track_status_change and not is_snapshot:
                             self._on_track_status_change("checkered")
+                    elif "PIT EXIT OPEN" in _msg and self._state.track_status in IDLE_STATUSES:
+                        # A session or segment goes green on an already clear track with no
+                        # new TrackStatus; this message is the only sign (feature 005).
+                        self._state.set_track_status("track_clear")
+                        if self._on_track_status_change and not is_snapshot:
+                            self._on_track_status_change("track_clear")
         elif topic == "LapCount":
             session = self._state.session
             self._state.set_session(_replace(session,

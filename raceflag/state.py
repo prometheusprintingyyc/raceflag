@@ -54,6 +54,9 @@ FLAG_COLORS: dict[str, str] = {
     "unknown": "#444444",
 }
 
+# Track statuses with no flag showing
+IDLE_STATUSES = frozenset({"unknown", "break", "finished"})
+
 TRACK_STATUS_MAP: dict[str, str] = {
     "1": "track_clear",
     "2": "yellow_flag",

@@ -556,3 +556,49 @@ def test_stop_resets_sync_offset():
     assert rm._sync_offset == 15.0
     rm.stop()
     assert rm._sync_offset == 0.0
+
+
+# ── Timestamps past 24 h and an earlier session in the archive (feature 006) ──
+
+def test_parse_jsonstream_line_reads_day_prefix():
+    ts, payload = _parse_jsonstream_line('1.02:41:44.946{"Status":"1"}')
+    assert ts == pytest.approx(96104.946, abs=0.001)
+    assert payload == {"Status": "1"}
+
+
+async def _load_with_snapshot_log(streams: dict[str, str]):
+    seen = []
+    rm = ReplayManager(on_feed=lambda topic, data, is_snapshot: seen.append((topic, data, is_snapshot)))
+    ctx = _make_stream_client(streams)
+    with patch("raceflag.replay_manager.httpx.AsyncClient", return_value=ctx):
+        count = await rm.load_session("2026/path/")
+    return rm, count, seen
+
+
+@pytest.mark.asyncio
+async def test_load_session_drops_an_earlier_session_before_a_six_hour_gap():
+    # Saturday practice (with its own Started), then nothing until the race a day later.
+    rm, count, seen = await _load_with_snapshot_log({
+        "SessionStatus": (
+            '00:10:00.000{"Status":"Started"}\n'
+            '1.02:41:00.000{"Status":"Started"}\n'
+        ),
+        "TrackStatus": (
+            '00:11:00.000{"Status":"2"}\n'
+            '1.02:00:00.000{"Status":"1"}\n'
+            '1.02:42:00.000{"Status":"2"}\n'
+        ),
+    })
+    assert count == 2  # the race's Started and the yellow after it
+    assert seen == [("TrackStatus", {"Status": "1"}, True)]  # no practice data
+    assert [t for t, _, _ in rm._events] == pytest.approx([-2460.0, 0.0, 60.0])
+
+
+@pytest.mark.asyncio
+async def test_load_session_keeps_events_across_a_gap_under_six_hours():
+    _, count, seen = await _load_with_snapshot_log({
+        "TrackStatus": '00:00:01.000{"Status":"2"}\n06:00:00.000{"Status":"1"}\n',
+        "SessionStatus": '06:00:00.000{"Status":"Started"}\n',
+    })
+    assert [d for _, d, snap in seen if snap] == [{"Status": "2"}]
+    assert count == 2
