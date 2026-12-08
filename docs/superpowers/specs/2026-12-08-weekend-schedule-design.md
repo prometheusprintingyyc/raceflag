@@ -15,10 +15,11 @@ Owners see when every session of the next race weekend starts, in their own loca
 ## Card, top to bottom
 
 1. Flag, race name, circuit and round (as today).
-2. The Grand Prix's day, date and time, local. Replaces today's date line.
-3. Countdown to the Grand Prix (as today).
-4. The other sessions, under a heading for each local day, with their start time.
-5. "Times shown in your local time".
+2. One line: the Grand Prix's day, date and time, local, then a dash, then the countdown
+   (`Sunday Mar 15 · 1:00 AM – 1D 13H 0M`). Wraps on a very narrow screen. Replaces today's date
+   line. The countdown's letters are capitals (D, H, M).
+3. The other sessions, under a heading for each local day, with their start time.
+4. "Times shown in your local time".
 
 ## Behaviour
 
