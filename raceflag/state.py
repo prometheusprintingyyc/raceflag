@@ -154,6 +154,7 @@ class AppState:
     replay_status: str = "idle"
     replay_session_name: str = ""
     replay_time_elapsed: str = ""
+    replay_jump: Optional[dict] = None  # how the loaded replay can be jumped through
     lights_out_at: Optional[float] = None  # box monotonic time of the live race's lights-out
     session: SessionInfo = field(default_factory=SessionInfo)
     weather: WeatherInfo = field(default_factory=WeatherInfo)
@@ -200,6 +201,22 @@ class AppState:
             self.replay_status = status
             self.replay_session_name = session_name
             self.replay_time_elapsed = elapsed
+            if not mode:
+                self.replay_jump = None
+
+    def set_replay_jump(self, info: Optional[dict]) -> None:
+        with self._lock:
+            self.replay_jump = info
+
+    def set_clock(self, time_remaining: str, extrapolating: bool) -> None:
+        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+        with self._lock:
+            self.session = replace(self.session, time_remaining=time_remaining,
+                                   time_remaining_at=now_utc, extrapolating=extrapolating)
+
+    def clear_race_control_messages(self) -> None:
+        with self._lock:
+            self.race_control_messages = []
 
     def set_session(self, session: SessionInfo) -> None:
         with self._lock:
@@ -294,6 +311,7 @@ class AppState:
                 "replay_status": self.replay_status,
                 "replay_session_name": self.replay_session_name,
                 "replay_time_elapsed": self.replay_time_elapsed,
+                "replay_jump": self.replay_jump,
                 "session": asdict(self.session),
                 "weather": asdict(self.weather),
                 "race_control_messages": [asdict(m) for m in self.race_control_messages],

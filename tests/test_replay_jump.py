@@ -1,0 +1,252 @@
+"""Jump to a lap or a session clock time (feature 006)."""
+import asyncio
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from raceflag.f1_listener import F1Listener
+from raceflag.replay_manager import ReplayManager
+from raceflag.state import AppState
+
+
+def _stream(*rows):
+    return "".join(f"{ts}{json.dumps(data)}\n" for ts, data in rows)
+
+
+async def _loaded(streams, on_feed=None):
+    async def get(url, **_):
+        topic = url.rsplit("/", 1)[1].removesuffix(".jsonStream")
+        resp = MagicMock()
+        resp.status_code = 200 if topic in streams else 404
+        resp.text = streams.get(topic, "")
+        return resp
+
+    client = AsyncMock()
+    client.get = AsyncMock(side_effect=get)
+    ctx = MagicMock()
+    ctx.__aenter__ = AsyncMock(return_value=client)
+    ctx.__aexit__ = AsyncMock(return_value=False)
+    rm = ReplayManager(on_feed=on_feed)
+    with patch("raceflag.replay_manager.httpx.AsyncClient", return_value=ctx):
+        await rm.load_session("2026/x/")
+    return rm
+
+
+def _clock(remaining, running):
+    return {"Remaining": remaining, "Extrapolating": running}
+
+
+# Lights-out (first Started) is at 00:10:00, so jump targets are relative to that.
+RACE = {
+    "SessionInfo": _stream(("00:00:01.000", {"Type": "Race", "Name": "Race"})),
+    "SessionStatus": _stream(("00:10:00.000", {"Status": "Started"})),
+    "LapCount": _stream(("00:00:02.000", {"CurrentLap": 1, "TotalLaps": 3}),
+                        ("00:11:30.000", {"CurrentLap": 2}),
+                        ("00:13:00.000", {"CurrentLap": 3})),
+}
+
+# Q1 18 min; Q2 has a red flag with 10:00 left; Q3.
+QUALI = {
+    "SessionInfo": _stream(("00:00:01.000", {"Type": "Qualifying", "Name": "Qualifying"})),
+    "SessionStatus": _stream(
+        ("00:10:00.000", {"Status": "Started"}),
+        ("00:28:00.000", {"Status": "Finished"}),
+        ("00:28:05.000", {"Status": "Inactive"}),
+        ("00:35:00.000", {"Status": "Started"}),
+        ("00:40:00.000", {"Status": "Aborted"}),
+        ("00:40:05.000", {"Status": "Inactive"}),
+        ("00:50:00.000", {"Status": "Started"}),
+        ("01:00:00.000", {"Status": "Inactive"}),
+        ("01:08:00.000", {"Status": "Started"})),
+    "ExtrapolatedClock": _stream(
+        ("00:00:02.000", _clock("00:18:00", False)),
+        ("00:10:00.000", _clock("00:18:00", True)),
+        ("00:28:00.000", _clock("00:00:00", False)),
+        ("00:30:00.000", _clock("00:15:00", False)),
+        ("00:35:00.000", _clock("00:15:00", True)),
+        ("00:40:00.000", _clock("00:10:00", False)),
+        ("00:50:00.000", _clock("00:10:00", True)),
+        ("01:00:00.000", _clock("00:00:00", False)),
+        ("01:02:00.000", _clock("00:12:00", False)),
+        ("01:08:00.000", _clock("00:12:00", True))),
+}
+
+
+def _at(hhmmss):
+    h, m, s = (int(x) for x in hhmmss.split(":"))
+    return h * 3600 + m * 60 + s - 600  # relative to lights-out at 00:10:00
+
+
+@pytest.mark.asyncio
+async def test_jump_info_matches_the_session_type():
+    assert (await _loaded(RACE)).jump_info == {"by": "lap", "parts": []}
+    assert (await _loaded(QUALI)).jump_info == {"by": "time", "parts": ["Q1", "Q2", "Q3"]}
+    sprint_quali = dict(QUALI, SessionInfo=_stream(
+        ("00:00:01.000", {"Type": "Qualifying", "Name": "Sprint Qualifying"})))
+    assert (await _loaded(sprint_quali)).jump_info["parts"] == ["SQ1", "SQ2", "SQ3"]
+    practice = dict(QUALI, SessionInfo=_stream(
+        ("00:00:01.000", {"Type": "Practice", "Name": "Practice 1"})))
+    assert (await _loaded(practice)).jump_info == {"by": "time", "parts": []}
+
+
+@pytest.mark.asyncio
+async def test_find_lap():
+    rm = await _loaded(RACE)
+    assert rm.find_lap(1) == 0.0
+    assert rm.find_lap(2) == _at("00:11:30")
+    assert rm.find_lap(3) == _at("00:13:00")
+    assert rm.find_lap(4) is None
+    assert rm.find_lap(0) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("part, left, expected", [
+    (1, "18:00", "00:10:00"),  # the start, not the clock waiting before it
+    (1, "04:30", "00:23:30"),
+    (2, "12:00", "00:38:00"),
+    (2, "10:00", "00:40:00"),  # where it first reads 10:00, not the restart
+    (2, "04:30", "00:55:30"),  # after the red flag it is still Q2
+    (3, "04:30", "01:15:30"),
+])
+async def test_find_time_left_in_each_part(part, left, expected):
+    rm = await _loaded(QUALI)
+    m, s = (int(x) for x in left.split(":"))
+    assert rm.find_time_left(m * 60 + s, part) == pytest.approx(_at(expected))
+
+
+@pytest.mark.asyncio
+async def test_find_time_left_the_session_never_showed():
+    rm = await _loaded(QUALI)
+    assert rm.find_time_left(17 * 60, 2) is None  # Q2 is 15 minutes
+    assert rm.find_time_left(60, 4) is None
+
+
+@pytest.mark.asyncio
+async def test_clock_at_a_moment():
+    rm = await _loaded(QUALI)
+    assert rm.clock_at(_at("00:23:30")) == ("00:04:30", True)
+    assert rm.clock_at(_at("00:45:00")) == ("00:10:00", False)
+
+
+@pytest.mark.asyncio
+async def test_rewind_returns_what_had_happened_and_play_goes_on_from_there():
+    played = []
+    rm = await _loaded(RACE, on_feed=lambda t, d, snap: played.append((t, d, snap)))
+    played.clear()
+    before = rm.rewind_to(rm.find_lap(2))
+    assert [d.get("CurrentLap") for t, d in before if t == "LapCount"] == [1, 2]
+    rm._play_wall_origin = 0.0
+    with patch("raceflag.replay_manager.time.monotonic", return_value=10_000.0):
+        await rm._playback_loop()
+    assert [d for t, d, snap in played] == [{"CurrentLap": 3}]
+
+
+@pytest.mark.asyncio
+async def test_rewind_to_the_start_keeps_only_what_came_before_it():
+    rm = await _loaded(RACE)
+    rm.rewind_to(rm.find_lap(3))
+    before = rm.rewind_to(0.0)
+    assert "SessionStatus" not in [t for t, _ in before]
+
+
+@pytest.mark.asyncio
+async def test_jump_while_paused_plays_nothing_until_resume():
+    played = []
+    rm = await _loaded(RACE, on_feed=lambda t, d, snap: played.append(t))
+    await rm.play()
+    rm.pause()
+    played.clear()
+    old_task = rm._task
+    rm.rewind_to(rm.find_lap(3))
+    assert rm._task is not old_task and rm._paused
+    await asyncio.sleep(0.12)
+    assert played == []
+    rm.stop()
+
+
+# ── Rebuilding the page's data at the target ─────────────────────────────────
+
+def test_rebuild_replaces_state_and_computes_positions_once():
+    state = AppState()
+    listener = F1Listener(state=state, on_track_status_change=MagicMock())
+    listener.process_replay_event("RaceControlMessages",
+                                  {"Messages": {"1": {"Message": "OLD"}}}, True)
+    calls = []
+    original = listener._rebuild_positions
+    listener._rebuild_positions = lambda: (calls.append(listener._bulk), original())
+    listener.rebuild([
+        ("SessionInfo", {"Type": "Race"}),
+        ("TrackStatus", {"Status": "1"}),
+        ("SessionStatus", {"Status": "Inactive"}),
+        ("SessionStatus", {"Status": "Started"}),
+        ("TimingData", {"Lines": {"1": {"Position": "2"}}}),
+        ("TimingData", {"Lines": {"1": {"Position": "1"}}}),
+    ])
+    assert [p.position for p in state.driver_positions] == [1]
+    assert calls.count(False) == 1  # only the one at the end does any work
+    assert state.race_control_messages == []
+    assert state.track_status == "track_clear"  # not "unknown" after the race's Started
+    listener._on_track_status_change.assert_not_called()
+
+
+# ── The real pieces together, wired as in main.py ────────────────────────────
+
+def test_jumping_forwards_and_back_through_a_race(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from raceflag.config import Config
+    from raceflag.flag_router import FlagRouter
+    from raceflag.web_server import create_app
+
+    streams = dict(
+        RACE,
+        TrackStatus=_stream(("00:09:00.000", {"Status": "1"}),
+                            ("00:12:00.000", {"Status": "4"}),
+                            ("00:13:30.000", {"Status": "1"})),
+        TimingData=_stream(("00:09:00.000", {"Lines": {"1": {"Position": "1"}}}),
+                           ("00:12:30.000", {"Lines": {"1": {"Position": "3"}}})),
+        RaceControlMessages=_stream(("00:12:00.000", {"Messages": {"1": {"Message": "SAFETY CAR DEPLOYED"}}})),
+        ExtrapolatedClock=_stream(("00:10:00.000", _clock("02:00:00", True))),
+    )
+    state, config, led = AppState(), Config(), MagicMock()
+    router = FlagRouter(state=state, led=led, config=config)
+    listener = F1Listener(state=state, on_track_status_change=router.on_flag_change)
+    replay = ReplayManager(on_feed=listener.process_replay_event)
+    app = create_app(state=state, config=config, led=led, config_path=tmp_path / "c.json",
+                     replay_manager=replay, on_replay_event=router.on_flag_change,
+                     listener=listener, flag_router=router)
+
+    async def get(url, **_):
+        topic = url.rsplit("/", 1)[1].removesuffix(".jsonStream")
+        return MagicMock(status_code=200 if topic in streams else 404, text=streams.get(topic, ""))
+
+    ctx = MagicMock()
+    ctx.__aenter__ = AsyncMock(return_value=MagicMock(get=get))
+    ctx.__aexit__ = AsyncMock(return_value=False)
+
+    def seen():
+        s = client.get("/api/state").json()
+        return (s["replay_status"], s["track_status"],
+                [p["position"] for p in s["driver_positions"]],
+                len(s["race_control_messages"]), s["session"]["time_remaining"])
+
+    with TestClient(app) as client:
+        with patch("raceflag.replay_manager.httpx.AsyncClient", return_value=ctx):
+            client.post("/api/replay/load", json={"session_path": "p/", "session_name": "R"})
+        assert client.post("/api/replay/jump", json={"lap": 3}).status_code == 200
+        assert seen() == ("ready", "safety_car", [3], 1, "01:57:00")
+        led.force_trigger.assert_called_with("safety_car")
+        assert state.display_track_status == "safety_car"
+        assert client.post("/api/replay/jump", json={"lap": 2}).status_code == 200
+        assert seen() == ("ready", "track_clear", [1], 0, "01:58:30")
+        client.post("/api/replay/play")
+        assert state.replay_status == "playing" and state.session.extrapolating
+        client.post("/api/replay/pause")
+        client.post("/api/replay/jump", json={"lap": 3})
+        assert seen() == ("paused", "safety_car", [3], 1, "01:57:00")
+        assert state.session.extrapolating is False
+        client.post("/api/replay/resume")
+        assert state.session.extrapolating is True
+        client.post("/api/replay/stop")
+        assert state.replay_jump is None and replay.jump_info is None

@@ -65,6 +65,7 @@ function updateUI(data) {
 
   const rs = data.replay_status || 'idle';
   _syncReplayRows(isReplay, rs, data.replay_session_name || '');
+  _syncReplayJump(isReplay, rs, data);
   const autoLabel = document.getElementById('auto-label');
   if (autoLabel) {
     const rn = data.replay_session_name || '';
@@ -73,7 +74,9 @@ function updateUI(data) {
     } else if (rs === 'idle' || rs === 'loading') {
       autoLabel.textContent = 'Select a session to begin';
     } else if (rs === 'ready') {
-      autoLabel.textContent = 'Press Play at lights out · Use slider to fine-tune sync';
+      const cue = _jumped ? 'as you play your recording'
+        : data.replay_jump?.by === 'time' ? 'at the green light' : 'at lights out';
+      autoLabel.textContent = `Press Play ${cue} · Use slider to fine-tune sync`;
     } else if (rs === 'playing') {
       autoLabel.textContent = `Replaying: ${rn}`;
     } else if (rs === 'paused') {
@@ -1144,6 +1147,125 @@ document.getElementById('replay-gp').addEventListener('change', function () {
 document.getElementById('replay-dropdown').addEventListener('change', function () {
   document.getElementById('btn-replay-load').disabled = !this.value;
 });
+
+// ── Replay jump ─────────────────────────────────────────────────────────────
+// Type what the recording shows (lap, or session time left), press Go, then start both.
+let _jumpInfo = null;    // how this session is jumped through, from the unit
+let _jumpKey = '';
+let _jumpPart = null;    // qualifying part, 1-3
+let _jumpStatus = '';
+let _jumped = false;     // a jump is waiting for Play or Resume
+
+// "4:30", "430", "1:00:00" → seconds; null if it isn't a time.
+function _parseTimeLeft(text) {
+  const pieces = String(text).trim().split(':');
+  if (pieces.length > 3 || !pieces.every(p => /^\d+$/.test(p))) return null;
+  if (pieces.length === 1 && pieces[0].length > 2) {
+    pieces.splice(0, 1, pieces[0].slice(0, -2), pieces[0].slice(-2));
+  }
+  const nums = pieces.map(Number);
+  if (nums.slice(1).some(n => n > 59) || (nums.length === 1 && nums[0] > 59)) return null;
+  return nums.reduce((total, n) => total * 60 + n, 0);
+}
+
+function _jumpNote(text, kind = '') {
+  const note = document.getElementById('replay-jump-note');
+  note.textContent = text;
+  note.className = `replay-jump-note ${kind}`;
+}
+
+function _jumpHint() {
+  _jumpNote(_jumpInfo?.by === 'lap'
+    ? 'Pause your recording where the lap counter changes.'
+    : 'Type the time left that your recording shows.');
+}
+
+function _renderJumpParts() {
+  document.getElementById('replay-jump-parts').innerHTML = (_jumpInfo?.parts || []).map((label, i) =>
+    `<button type="button" class="btn-jump-part" data-part="${i + 1}" aria-pressed="${_jumpPart === i + 1}">${label}</button>`).join('');
+}
+
+function _syncReplayJump(isReplay, rs, data) {
+  const info = (rs === 'idle' || rs === 'loading') ? null : data.replay_jump || null;
+  const key = info ? `${data.replay_session_name}|${info.by}|${info.parts.join()}` : '';
+  _jumpStatus = rs;
+  if (key !== _jumpKey) {
+    _jumpKey = key;
+    _jumpInfo = info;
+    _jumpPart = null;
+    _jumped = false;
+    document.getElementById('replay-jump-input').value = '';
+    document.getElementById('replay-jump-label').textContent = info?.by === 'time' ? 'Time left' : 'Lap';
+    _renderJumpParts();
+    _jumpHint();
+  }
+  if (rs === 'playing' && _jumped) {
+    _jumped = false;
+    _jumpHint();
+  }
+  document.getElementById('replay-jump').style.display =
+    (isReplay && info && (rs === 'ready' || rs === 'paused')) ? 'block' : 'none';
+}
+
+async function _replayJump() {
+  if (!_jumpInfo) return;
+  const typed = document.getElementById('replay-jump-input').value.trim();
+  const parts = _jumpInfo.parts;
+  const byLap = _jumpInfo.by === 'lap';
+  let body, where;
+  if (byLap) {
+    if (!/^\d+$/.test(typed) || Number(typed) < 1) return _jumpNote('Enter a lap number.', 'bad');
+    body = { lap: Number(typed) };
+    where = `lap ${body.lap}`;
+  } else {
+    if (parts.length && !_jumpPart) return _jumpNote(`Choose ${parts[0]}, ${parts[1]} or ${parts[2]}.`, 'bad');
+    const left = _parseTimeLeft(typed);
+    if (left === null) return _jumpNote('Enter the time left, like 4:30.', 'bad');
+    body = { time_left: left };
+    if (parts.length) body.part = _jumpPart;
+    const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    where = `${parts.length ? `${parts[_jumpPart - 1]}, ` : ''}${clock} left`;
+  }
+  const go = document.getElementById('btn-replay-jump');
+  go.disabled = true;
+  try {
+    const resp = await fetch('/api/replay/jump', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      const detail = (await resp.json().catch(() => ({}))).detail;
+      const again = resp.status === 404 ? ` Check the ${byLap ? 'lap number' : 'time'} and try again.` : '';
+      _jumpNote(typeof detail === 'string' ? detail + again : 'Jump failed. Try again.', 'bad');
+      return;
+    }
+    _jumped = true;
+    _jumpNote(`At ${where}. Press ${_jumpStatus === 'paused' ? 'Resume' : 'Play'} as you play your recording.`, 'ok');
+    await fetchState();
+  } catch (e) {
+    _jumpNote('Jump failed. Try again.', 'bad');
+  } finally {
+    go.disabled = false;
+  }
+}
+
+document.getElementById('replay-jump-parts').addEventListener('click', e => {
+  if (!e.target.dataset.part) return;
+  _jumpPart = Number(e.target.dataset.part);
+  _renderJumpParts();
+});
+// A phone's number pad has no colon, so it is filled in while typing: 430 → 4:30.
+document.getElementById('replay-jump-input').addEventListener('input', function () {
+  const digits = this.value.replace(/\D/g, '').slice(0, 4);
+  this.value = (_jumpInfo?.by === 'time' && digits.length > 2)
+    ? `${digits.slice(0, -2)}:${digits.slice(-2)}` : digits;
+});
+document.getElementById('replay-jump-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') _replayJump();
+});
+document.getElementById('btn-replay-jump').addEventListener('click', _replayJump);
+// ── Replay jump end ─────────────────────────────────────────────────────────
 
 document.getElementById('btn-replay-load').addEventListener('click', async () => {
   const dropdown = document.getElementById('replay-dropdown');

@@ -409,6 +409,7 @@ def replay_manager():
     rm.stop = MagicMock()
     rm.set_sync_offset = MagicMock()
     rm._paused = False
+    rm.jump_info = None
     return rm
 
 
@@ -871,3 +872,61 @@ def test_replay_sessions_passes_the_chosen_season(client_with_replay, replay_man
 
 def test_replay_sessions_rejects_a_silly_season(client_with_replay):
     assert client_with_replay.get("/api/replay/sessions?year=1").status_code == 422
+
+
+# ── Replay jump (feature 006) ────────────────────────────────────────────────
+
+@pytest.fixture
+def jump_client(client_with_replay, replay_manager, app_state):
+    replay_manager.jump_info = {"by": "time", "parts": ["Q1", "Q2", "Q3"]}
+    replay_manager.find_time_left = MagicMock(return_value=800.0)
+    replay_manager.rewind_to = MagicMock(return_value=[])
+    replay_manager.clock_at = MagicMock(return_value=("00:04:30", True))
+    replay_manager._task = None
+    client_with_replay.post("/api/replay/load", json={"session_path": "p/", "session_name": "Q"})
+    return client_with_replay
+
+
+def test_state_says_how_to_jump_only_while_loaded(jump_client):
+    assert jump_client.get("/api/state").json()["replay_jump"]["parts"] == ["Q1", "Q2", "Q3"]
+    jump_client.post("/api/replay/stop")
+    assert jump_client.get("/api/state").json()["replay_jump"] is None
+
+
+def test_jump_freezes_the_clock_until_play(jump_client, replay_manager, app_state):
+    resp = jump_client.post("/api/replay/jump", json={"time_left": 270, "part": 2})
+    assert resp.status_code == 200 and resp.json() == {"status": "ready"}
+    replay_manager.find_time_left.assert_called_once_with(270, 2)
+    replay_manager.rewind_to.assert_called_once_with(800.0)
+    assert (app_state.session.time_remaining, app_state.session.extrapolating) == ("00:04:30", False)
+    replay_manager._session_name = "Q"
+    jump_client.post("/api/replay/play")
+    assert app_state.session.extrapolating is True
+
+
+def test_jump_to_a_time_never_shown(jump_client, replay_manager):
+    replay_manager.find_time_left = MagicMock(return_value=None)
+    resp = jump_client.post("/api/replay/jump", json={"time_left": 270, "part": 2})
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "This session never showed 4:30 in Q2."
+    replay_manager.rewind_to.assert_not_called()
+
+
+@pytest.mark.parametrize("body", [{"lap": 3}, {"time_left": 270}, {}])
+def test_jump_with_the_wrong_values_is_refused(jump_client, body):
+    assert jump_client.post("/api/replay/jump", json=body).status_code == 422
+
+
+def test_jump_needs_a_loaded_paused_replay(client_with_replay, app_state):
+    assert client_with_replay.post("/api/replay/jump", json={"lap": 3}).status_code == 409
+    app_state.set_replay_state(True, "playing")
+    resp = client_with_replay.post("/api/replay/jump", json={"lap": 3})
+    assert resp.status_code == 409 and resp.json()["detail"] == "Pause the replay first."
+
+
+def test_jump_to_a_lap(jump_client, replay_manager):
+    replay_manager.jump_info = {"by": "lap", "parts": []}
+    jump_client.post("/api/replay/load", json={"session_path": "p/", "session_name": "R"})
+    replay_manager.find_lap = MagicMock(return_value=None)
+    resp = jump_client.post("/api/replay/jump", json={"lap": 80})
+    assert resp.status_code == 404 and resp.json()["detail"] == "This race had no lap 80."

@@ -88,6 +88,12 @@ class LoadSessionRequest(BaseModel):
     session_name: str = ""
 
 
+class JumpRequest(BaseModel):
+    lap: Optional[int] = Field(None, ge=1)
+    time_left: Optional[int] = Field(None, ge=0)  # seconds
+    part: Optional[int] = Field(None, ge=1, le=3)
+
+
 class ReplayOffsetRequest(BaseModel):
     seconds: float = Field(ge=-30.0, le=30.0)
 
@@ -358,6 +364,7 @@ def create_app(
 
     if replay_manager is not None:
         _pre_pause_extrapolating: bool = False
+        _jumped: bool = False  # the next Play restarts a clock that Jump froze
 
         @app.get("/api/replay/sessions")
         async def get_replay_sessions(year: int | None = Query(None, ge=2018, le=2100)):
@@ -380,6 +387,8 @@ def create_app(
 
         @app.post("/api/replay/load")
         async def load_replay_session(req: LoadSessionRequest):
+            nonlocal _jumped
+            _jumped = False
             _clear_load_result()
             if listener is not None:
                 # Pause the live feed from the start of loading (as on the ESP32) so a live
@@ -406,6 +415,7 @@ def create_app(
                 _load_result.update(detail=detail)
                 raise HTTPException(status_code=502, detail=detail)
             _load_result.update(event_count=event_count)
+            state.set_replay_jump(replay_manager.jump_info)
             state.set_replay_state(mode=True, status="ready",
                                    session_name=req.session_name)
             return {"status": "ready", "session_name": req.session_name,
@@ -430,27 +440,33 @@ def create_app(
                 "login_needed": _load_result["login_needed"],
             }
 
+        def _on_complete(task: asyncio.Task) -> None:
+            if not task.cancelled():
+                if listener is not None:
+                    listener.suspended = False
+                    listener.reset_timing_state()
+                state.set_replay_state(mode=False, status="idle")
+                state.set_track_status("unknown")
+                state.set_display_track_status("unknown")
+                state.clear_time_remaining()
+                led.set_idle(True)
+
+        def _watch_playback() -> None:
+            if replay_manager._task is not None:
+                replay_manager._task.add_done_callback(_on_complete)
+
         @app.post("/api/replay/play")
         async def play_replay():
+            nonlocal _jumped
             if listener is not None:
                 listener.suspended = True
             state.set_replay_state(mode=True, status="playing",
                                    session_name=replay_manager._session_name)
             await replay_manager.play(on_event=on_replay_event or state.set_track_status)
-
-            def _on_complete(task: asyncio.Task) -> None:
-                if not task.cancelled():
-                    if listener is not None:
-                        listener.suspended = False
-                        listener.reset_timing_state()
-                    state.set_replay_state(mode=False, status="idle")
-                    state.set_track_status("unknown")
-                    state.set_display_track_status("unknown")
-                    state.clear_time_remaining()
-                    led.set_idle(True)
-
-            if replay_manager._task is not None:
-                replay_manager._task.add_done_callback(_on_complete)
+            if _jumped:
+                _jumped = False
+                state.unfreeze_countdown(extrapolating=_pre_pause_extrapolating)
+            _watch_playback()
 
             return {"status": "playing"}
 
@@ -472,8 +488,55 @@ def create_app(
                                    session_name=replay_manager._session_name)
             return {"status": "playing"}
 
+        def _jump_target(req: JumpRequest) -> float:
+            info = state.replay_jump
+            if info is None:
+                raise HTTPException(422, "This session can't be jumped through.")
+            if info["by"] == "lap":
+                if req.lap is None:
+                    raise HTTPException(422, "Enter a lap number.")
+                target = replay_manager.find_lap(req.lap)
+                missing = f"This race had no lap {req.lap}."
+            else:
+                if req.time_left is None or (info["parts"] and req.part is None):
+                    raise HTTPException(422, "Enter the time left.")
+                part = req.part if info["parts"] else None
+                target = replay_manager.find_time_left(req.time_left, part)
+                where = f" in {info['parts'][part - 1]}" if part else ""
+                missing = (f"This session never showed "
+                           f"{req.time_left // 60}:{req.time_left % 60:02d}{where}.")
+            if target is None:
+                raise HTTPException(404, missing)
+            return max(0.0, target)
+
+        @app.post("/api/replay/jump")
+        async def jump_replay(req: JumpRequest):
+            nonlocal _pre_pause_extrapolating, _jumped
+            if state.replay_status == "playing":
+                raise HTTPException(409, "Pause the replay first.")
+            if state.replay_status not in ("ready", "paused"):
+                raise HTTPException(409, "Load a session first.")
+            target = _jump_target(req)
+            events = replay_manager.rewind_to(target)
+            _watch_playback()  # a paused replay has a new playback task
+            if listener is not None:
+                listener.rebuild(events)
+            clock_then = replay_manager.clock_at(target)
+            _pre_pause_extrapolating = False
+            if clock_then is not None:
+                state.set_clock(clock_then[0], False)
+                _pre_pause_extrapolating = clock_then[1]
+            _jumped = state.replay_status == "ready"
+            if flag_router is not None:
+                flag_router.jump_to(state.track_status, started=target > 0)
+            else:
+                state.set_display_track_status(state.track_status)
+            return {"status": state.replay_status}
+
         @app.post("/api/replay/stop")
         async def stop_replay():
+            nonlocal _jumped
+            _jumped = False
             replay_manager.stop()
             _clear_load_result()
             if listener is not None:

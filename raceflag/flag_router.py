@@ -64,6 +64,21 @@ class FlagRouter:
             return status, "race_start"
         return status, status
 
+    def jump_to(self, status: str, started: bool) -> None:
+        """Replay jump: show the flag in force at the new position, with no timed effects.
+        `started` is false only at the very start, where the race start must still play."""
+        for task in list(self._pending):
+            task.cancel()
+        self._pending.clear()
+        self._shown_at = float("-inf")
+        self._race_started = started
+        self._red_since_start = started and status == "red_flag"
+        self._start_key = None
+        self._state.set_display_track_status(status)
+        self._led.force_idle()
+        if status in ("red_flag", "yellow_flag", "safety_car", "virtual_sc"):
+            self._led.force_trigger(status)
+
     def new_race(self) -> None:
         """Forget the last start (a replay is loading: its start must play)."""
         self._race_started = False

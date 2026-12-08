@@ -70,6 +70,18 @@
       <button class="btn-replay-action flex1" id="btn-replay-pause">⏸ Pause</button>
       <button class="btn-replay-action flex1" id="btn-replay-stop">■ Stop</button>
     </div>
+    <!-- Jump to a lap or session time: loaded or paused only -->
+    <div class="replay-jump" id="replay-jump" style="display:none">
+      <div class="replay-jump-title">Jump to</div>
+      <div class="replay-jump-parts" id="replay-jump-parts"></div>
+      <div class="replay-jump-row">
+        <label class="replay-field replay-jump-field"><span id="replay-jump-label">Lap</span>
+          <input id="replay-jump-input" type="text" inputmode="numeric" autocomplete="off">
+        </label>
+        <button type="button" class="btn-jump-go" id="btn-replay-jump">Go</button>
+      </div>
+      <div class="replay-jump-note" id="replay-jump-note" aria-live="polite"></div>
+    </div>
   </div>
 
   <div class="view active" id="view-live">

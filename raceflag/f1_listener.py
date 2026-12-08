@@ -103,6 +103,7 @@ class F1Listener:
         self._driver_list: dict = {}
         self._timing_lines: dict = {}
         self._timing_app_lines: dict = {}
+        self._bulk = False  # true while rebuild() applies a batch
         self.suspended: bool = False
 
     def _ensure_active(self) -> None:
@@ -154,6 +155,8 @@ class F1Listener:
 
     def _rebuild_positions(self) -> None:
         """Rebuild the full driver position list from accumulated timing data."""
+        if self._bulk:
+            return
         positions: list[DriverPosition] = []
         for racing_number, line in self._timing_lines.items():
             driver_info = self._driver_list.get(str(racing_number), {})
@@ -389,6 +392,26 @@ class F1Listener:
     def process_replay_event(self, topic: str, data: dict, is_snapshot: bool = False) -> None:
         """Process one archived event during replay, bypassing the suspended check."""
         self._handle_feed(topic, data, is_snapshot, _bypass_suspended=True)
+
+    def rebuild(self, events: list[tuple[str, dict]]) -> None:
+        """Show a replay as it stood after `events` (a jump): no flag callbacks, and the
+        driver table is worked out once at the end, not per event."""
+        self.reset_timing_state()
+        self._state.clear_race_control_messages()
+        self._state.set_track_status("unknown")
+        track_status = None
+        self._bulk = True
+        try:
+            for topic, data in events:
+                self.process_replay_event(topic, data, True)
+                if topic == "TrackStatus":
+                    track_status = data
+        finally:
+            self._bulk = False
+        self._rebuild_positions()
+        # The race's Started clears a pre-race "finished" without saying what the track is.
+        if self._state.track_status == "unknown" and track_status is not None:
+            self._state.set_track_status(parse_track_status(track_status))
 
     def reset_timing_state(self) -> None:
         """Clear accumulated timing data so stale replay state doesn't persist after stop."""

@@ -82,6 +82,18 @@ def _finished(session: dict, now: datetime) -> bool:
     return utc.replace(tzinfo=timezone.utc) <= now
 
 
+def _session_status(data: dict) -> str:
+    return str(data.get("Status") or data.get("Message") or "").strip()
+
+
+def _clock_seconds(text: str) -> int | None:
+    try:
+        h, m, s = str(text).split(":")
+        return int(h) * 3600 + int(m) * 60 + int(float(s))
+    except ValueError:
+        return None
+
+
 class F1LoginRequired(Exception):
     """The archive refused the request (401/403): the F1 login is missing, expired or not accepted."""
 
@@ -115,6 +127,120 @@ class ReplayManager:
         self._last_pre_race_track_status: dict | None = None
         # Streams finished (downloaded, skipped or failed) in the current or last load.
         self._streams_done: int = 0
+        # Jump (feature 006): how this session can be jumped through, and where playback starts.
+        self.jump_info: dict | None = None
+        self._position: float = 0.0
+        self._next_index: int = 0
+
+    # ── Jump to a lap or a session clock time ────────────────────────────────
+
+    def _find_jump_info(self) -> dict | None:
+        for _, topic, data in self._events:
+            if topic == "SessionInfo" and data.get("Type"):
+                kind = str(data["Type"]).lower()
+                if kind == "race":
+                    return {"by": "lap", "parts": []}
+                parts = []
+                if kind == "qualifying":
+                    prefix = "SQ" if str(data.get("Name", "")).startswith("Sprint") else "Q"
+                    parts = [f"{prefix}{n}" for n in (1, 2, 3)]
+                return {"by": "time", "parts": parts}
+        return None
+
+    def find_lap(self, lap: int) -> float | None:
+        """Race time at which the leader starts `lap`; lap 1 is the start itself."""
+        if lap == 1:
+            return 0.0
+        for race_time, topic, data in self._events:
+            if topic == "LapCount" and str(data.get("CurrentLap")) == str(lap):
+                return race_time
+        return None
+
+    def _part_windows(self) -> list[tuple[float, float]]:
+        """(after, up to) for each qualifying part. A part begins with a Started that follows
+        a stop with no Aborted since the last Started: a red flag stays in its part."""
+        ends: list[float] = []
+        parts = 0
+        stopped_at: float | None = None
+        aborted = False
+        for race_time, topic, data in self._events:
+            if topic != "SessionStatus":
+                continue
+            status = _session_status(data)
+            if status == "Started":
+                if parts == 0:
+                    parts = 1
+                elif stopped_at is not None and not aborted:
+                    ends.append(stopped_at)
+                    parts += 1
+                stopped_at, aborted = None, False
+            elif status == "Aborted":
+                aborted = True
+            elif status in ("Finished", "Ends", "Inactive") and stopped_at is None:
+                stopped_at = race_time
+        bounds = [float("-inf"), *ends, float("inf")]
+        return [(bounds[i], bounds[i + 1]) for i in range(parts)]
+
+    def _clock_events(self) -> list[tuple[float, int, bool]]:
+        found = []
+        for race_time, topic, data in self._events:
+            if topic == "ExtrapolatedClock":
+                seconds = _clock_seconds(data.get("Remaining", ""))
+                if seconds is not None:
+                    found.append((race_time, seconds, bool(data.get("Extrapolating", False))))
+        return found
+
+    def find_time_left(self, seconds: int, part: int | None = None) -> float | None:
+        """Race time at which the running session clock first reads `seconds` left; failing
+        that, when a stopped clock first shows it."""
+        after, up_to = float("-inf"), float("inf")
+        if part is not None:
+            windows = self._part_windows()
+            if part > len(windows):
+                return None
+            after, up_to = windows[part - 1]
+        clock = self._clock_events()
+        stopped: float | None = None
+        for i, (start, left, running) in enumerate(clock):
+            if not after < start <= up_to:
+                continue
+            if running:
+                end = min(clock[i + 1][0] if i + 1 < len(clock) else float("inf"), up_to)
+                if 0 <= left - seconds <= end - start:
+                    return start + (left - seconds)
+            elif left == seconds and stopped is None:
+                stopped = start
+        return stopped
+
+    def clock_at(self, race_time: float) -> tuple[str, bool] | None:
+        """(time remaining, is it running) at that moment."""
+        last = None
+        for event in self._clock_events():
+            if event[0] > race_time:
+                break
+            last = event
+        if last is None:
+            return None
+        start, left, running = last
+        if running:
+            left = max(0, round(left - (race_time - start)))
+        return f"{left // 3600:02d}:{left % 3600 // 60:02d}:{left % 60:02d}", running
+
+    def rewind_to(self, race_time: float) -> list[tuple[str, dict]]:
+        """Move playback to `race_time` and return everything that had happened by then.
+        A paused replay stays paused; nothing plays until Resume."""
+        self._position = max(0.0, race_time)
+        # At the start, events at race time 0 are still to come.
+        self._next_index = next(
+            (i for i, (t, _, _) in enumerate(self._events)
+             if (t >= 0 if self._position == 0 else t > self._position)),
+            len(self._events))
+        if self._task and self._paused:
+            self._task.cancel()
+            self._pause_wall = time.monotonic()
+            self._play_wall_origin = self._pause_wall - self._position
+            self._task = asyncio.create_task(self._playback_loop())
+        return [(topic, data) for _, topic, data in self._events[:self._next_index]]
 
     @property
     def load_percent(self) -> int:
@@ -258,6 +384,8 @@ class ReplayManager:
 
         self._events = [(ts - lights_out, topic, data) for ts, topic, data in all_events]
         self._session_name = session_name or path
+        self._position, self._next_index = 0.0, 0
+        self.jump_info = self._find_jump_info()
 
         # Apply pre-lights-out events immediately as a snapshot so driver positions,
         # weather, and session info populate in the UI right after loading —
@@ -282,7 +410,7 @@ class ReplayManager:
     async def play(self, on_event: Callable[[str], None] | None = None) -> None:
         """Start playback. on_event is a legacy flag-only callback used when no on_feed is set."""
         self._paused = False
-        self._play_wall_origin = time.monotonic()
+        self._play_wall_origin = time.monotonic() - self._position
         self._task = asyncio.create_task(self._playback_loop(on_event))
 
     async def _playback_loop(self, on_event: Callable[[str], None] | None = None) -> None:
@@ -293,11 +421,13 @@ class ReplayManager:
         # "unknown" and the race_start LED animation never firing.
         # The snapshot itself was already applied in load_session(), so there is
         # nothing to re-process here — play() starts real-time immediately.
-        if self._on_feed and self._last_pre_race_track_status is not None:
+        while self._paused:  # jumped back to the start while paused
+            await asyncio.sleep(0.05)
+        if self._position == 0 and self._on_feed and self._last_pre_race_track_status is not None:
             self._on_feed("TrackStatus", self._last_pre_race_track_status, False)
 
         # Real-time playback from lights-out onwards
-        for race_time, topic, data in self._events:
+        for race_time, topic, data in self._events[self._next_index:]:
             if race_time < 0:
                 continue
 
@@ -342,6 +472,8 @@ class ReplayManager:
         self._session_name = ""
         self._last_pre_race_track_status = None
         self._streams_done = 0
+        self.jump_info = None
+        self._position, self._next_index = 0.0, 0
 
     def set_sync_offset(self, seconds: float) -> None:
         self._sync_offset = max(-30.0, min(30.0, float(seconds)))

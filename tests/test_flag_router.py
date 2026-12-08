@@ -411,3 +411,34 @@ async def test_sync_replays_changes_that_were_already_shown():
     assert state.display_track_status == "track_clear"
     await asyncio.sleep(0.15)
     assert state.display_track_status == "yellow_flag"
+
+
+# ── Replay jump (feature 006) ────────────────────────────────────────────────
+
+def test_jump_to_a_flag_shows_it_without_timed_effects():
+    router, state, led = _router(replay=True)
+    router.jump_to("safety_car", started=True)
+    assert state.display_track_status == "safety_car"
+    led.force_idle.assert_called_once_with()
+    led.force_trigger.assert_called_once_with("safety_car")
+    led.trigger_timed.assert_not_called()
+
+
+def test_after_a_mid_race_jump_the_next_green_is_not_a_race_start():
+    router, _, led = _router(replay=True)
+    router.jump_to("track_clear", started=True)
+    led.force_trigger.assert_not_called()
+    assert router.resolve("track_clear") == ("track_clear", "track_clear")
+
+
+def test_after_jumping_back_to_the_start_it_plays_again():
+    router, _, _ = _router(replay=True)
+    router.resolve("track_clear")
+    router.jump_to("unknown", started=False)
+    assert router.resolve("track_clear") == ("track_clear", "race_start")
+
+
+def test_jump_into_a_red_flag_lets_the_restart_play():
+    router, _, _ = _router(replay=True)
+    router.jump_to("red_flag", started=True)
+    assert router.resolve("race_start") == ("track_clear", "race_start")

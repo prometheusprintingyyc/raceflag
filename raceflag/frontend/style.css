@@ -257,6 +257,26 @@ body {
 .btn-replay-action:disabled { background: #333; color: #666; cursor: not-allowed; }
 .btn-replay-action.flex1 { flex: 1; }
 
+.replay-jump { background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 8px; padding: 12px 14px; }
+.replay-jump-title { font-size: 9px; text-transform: uppercase; letter-spacing: 1.5px; color: #8a8a8a; margin-bottom: 10px; }
+.replay-jump-parts { display: flex; gap: 6px; margin-bottom: 10px; }
+.replay-jump-parts:empty { display: none; }
+.btn-jump-part, .btn-jump-go {
+  flex: 1; min-height: 44px; border-radius: 6px; font-size: 13px; font-weight: 700; font-family: inherit;
+  background: #2a2a2a; border: 1px solid #444; color: #eee; cursor: pointer;
+}
+.btn-jump-part[aria-pressed="true"] { background: #eee; border-color: #eee; color: #111; }
+.btn-jump-go:disabled { color: #666; }
+.replay-jump-row { display: flex; gap: 8px; align-items: flex-end; }
+.replay-field.replay-jump-field { flex: 0 0 140px; }
+.replay-jump-field input {
+  box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 12px; border-radius: 6px;
+  background: #111; border: 1px solid #444; color: #eee; font-size: 20px; font-weight: 700; font-family: inherit;
+}
+.replay-jump-note { font-size: 11px; color: #a0a0a0; margin-top: 10px; }
+.replay-jump-note.ok { color: #5ee08a; }
+.replay-jump-note.bad { color: #ff6b64; }
+
 /* F1 account (feature 017) */
 .settings-row.f1-account-row { flex-direction: column; align-items: stretch; gap: 8px; }
 .f1-account-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
