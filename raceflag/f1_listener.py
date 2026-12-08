@@ -134,6 +134,13 @@ class F1Listener:
             if racing_number not in self._timing_app_lines:
                 self._timing_app_lines[racing_number] = {}
             _deep_update(self._timing_app_lines[racing_number], line)
+            # A snapshot sends every stint as a list; live updates patch them by number.
+            # Store the numbered form so a later patch adds to a stint, not over it.
+            stints = self._timing_app_lines[racing_number].get("Stints")
+            if isinstance(stints, list):
+                self._timing_app_lines[racing_number]["Stints"] = {
+                    str(i): stint for i, stint in enumerate(stints)
+                }
 
     def _current_tyre(self, racing_number: str) -> str:
         stints = self._timing_app_lines.get(racing_number, {}).get("Stints", {})

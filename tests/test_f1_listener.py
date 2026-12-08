@@ -480,3 +480,36 @@ def test_pit_exit_open_in_a_snapshot_sets_status_without_a_flag_change():
     listener._handle_feed("RaceControlMessages", _rc("GREEN LIGHT - PIT EXIT OPEN"), is_snapshot=True)
     assert state.track_status == "track_clear"
     assert changes == []
+
+
+# ── Tyre column from a snapshot, where Stints is a list (feature 005) ────────
+
+def _tyre_listener(stints):
+    state = AppState()
+    listener = F1Listener(state=state, on_track_status_change=None)
+    listener._handle_feed("TimingData", {"Lines": {"1": {"Position": "1"}}}, is_snapshot=True)
+    listener._handle_feed("TimingAppData", {"Lines": {"1": {"Stints": stints}}}, is_snapshot=True)
+    return listener, state
+
+
+def test_snapshot_stint_list_shows_the_latest_tyre():
+    _, state = _tyre_listener([{"Compound": "MEDIUM"}, {"Compound": "HARD"}])
+    assert state.driver_positions[0].tyre == "H"
+
+
+def test_partial_update_after_a_snapshot_keeps_the_compound():
+    listener, state = _tyre_listener([{"Compound": "SOFT", "TotalLaps": 3}])
+    listener._handle_feed("TimingAppData", {"Lines": {"1": {"Stints": {"0": {"TotalLaps": 4}}}}})
+    assert state.driver_positions[0].tyre == "S"
+
+
+def test_pit_stop_after_a_snapshot_shows_the_new_tyre():
+    listener, state = _tyre_listener([{"Compound": "SOFT"}])
+    listener._handle_feed("TimingAppData", {"Lines": {"1": {"Stints": {"1": {"Compound": "HARD"}}}}})
+    assert state.driver_positions[0].tyre == "H"
+
+
+def test_empty_stint_list_clears_the_tyre():
+    listener, state = _tyre_listener([{"Compound": "SOFT"}])
+    listener._handle_feed("TimingAppData", {"Lines": {"1": {"Stints": []}}}, is_snapshot=True)
+    assert state.driver_positions[0].tyre == ""

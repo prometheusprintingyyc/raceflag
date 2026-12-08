@@ -10,6 +10,7 @@ All notable changes to RaceFlag are documented here.
 - **Update RaceFlag over SSH from a Mac**: `tools/Update RaceFlag.command` does what the Windows tool does, for macOS. Double-click it in Finder (or run it with `bash` in Terminal); it uses only macOS's own bash, ssh and curl, and runs the same `raceflag-remote-update.sh` on the unit with the same messages. Options `--address`, `--tag`, `--user`, `--yes`, `--dry-run`. Only the unit's SSH host key is kept, in `~/Library/Application Support/RaceFlag/known_hosts`. Instructions in `tools/README-macOS.md`. Nothing on the unit or in the update path changes
 
 ### Fixed
+- **Tyre column filled in from the start**: after connecting (or loading a replay) each driver's current tyre shows straight away, instead of staying blank until a pit stop
 - **Pit exit open shows green**: Q2 and Q3 starts (and other session starts on an already clear track) no longer sit on `unknown`. `PIT EXIT OPEN` from race control while no flag is showing turns the page green and plays All Clear, after the LED delay; during a flag it changes nothing
 - **Lowering the LED delay no longer brings back an old flag**: a change still waiting on the old, longer delay is skipped if a newer one has already been shown
 - **Replay of races whose timing data passes 24 hours** (2026 Mexico City GP): timestamps with a day prefix are read, and data from an earlier session before a gap of 6 hours or more is dropped, so the race loads with its positions and starts at its own lights-out
