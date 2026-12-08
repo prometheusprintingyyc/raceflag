@@ -40,10 +40,25 @@
   <div class="replay-bar" id="replay-bar" style="display:none">
     <!-- Row A-idle: shown in idle state -->
     <div class="replay-idle-row" id="replay-idle-row">
-      <select class="replay-dropdown" id="replay-dropdown">
-        <option value="">Loading races…</option>
-      </select>
-      <button class="btn-replay-action" id="btn-replay-load" disabled>Load</button>
+      <div class="replay-pick-row">
+        <label class="replay-field season">Season
+          <select class="replay-dropdown" id="replay-season">
+            <option value="2026">2026</option>
+            <option value="2025">2025</option>
+          </select>
+        </label>
+        <label class="replay-field">Grand Prix
+          <select class="replay-dropdown" id="replay-gp" disabled>
+            <option value="">—</option>
+          </select>
+        </label>
+      </div>
+      <label class="replay-field">Session
+        <select class="replay-dropdown" id="replay-dropdown">
+          <option value="">Loading sessions…</option>
+        </select>
+      </label>
+      <button class="btn-replay-action btn-replay-load" id="btn-replay-load" disabled>Load</button>
     </div>
     <!-- Row A-ready: shown when session is loaded, not yet playing -->
     <div class="replay-ready-row" id="replay-ready-row" style="display:none">

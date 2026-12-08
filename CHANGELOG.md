@@ -7,6 +7,7 @@ All notable changes to RaceFlag are documented here.
 ## [Unreleased]
 
 ### Added
+- **Replay practice and qualifying too**: the replay bar now has **Season** (2026 or 2025), **Grand Prix** and **Session** menus with a large Load button, in place of one list of races. It opens on the latest finished session. Practice and qualifying playback has not been tried on a unit yet. `GET /api/replay/sessions` takes `?year=`, returns every finished session newest first, and adds `meeting`, `session` and `round`
 - **Race weekend schedule** on the Next Race card: every session's start, grouped by day in your phone or computer's local time, with finished sessions dimmed and the next one marked **NEXT**. The Grand Prix's day and time now share one line with the countdown (shown as `1D 13H 0M`). `GET /api/state` `next_race` gains `sessions`
 - **Update RaceFlag over SSH from a Mac**: `tools/Update RaceFlag.command` does what the Windows tool does, for macOS. Double-click it in Finder (or run it with `bash` in Terminal); it uses only macOS's own bash, ssh and curl, and runs the same `raceflag-remote-update.sh` on the unit with the same messages. Options `--address`, `--tag`, `--user`, `--yes`, `--dry-run`. Only the unit's SSH host key is kept, in `~/Library/Application Support/RaceFlag/known_hosts`. Instructions in `tools/README-macOS.md`. Nothing on the unit or in the update path changes
 

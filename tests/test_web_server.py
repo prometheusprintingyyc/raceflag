@@ -862,3 +862,12 @@ def test_update_apply_failure_returns_the_reason(app_state, config, led):
     reason = "Could not install the update (packages). Nothing was changed."
     resp = _ota_client(app_state, config, led, (False, reason)).post("/api/update/apply")
     assert resp.json() == {"success": False, "detail": reason}
+
+
+def test_replay_sessions_passes_the_chosen_season(client_with_replay, replay_manager):
+    assert client_with_replay.get("/api/replay/sessions?year=2025").status_code == 200
+    replay_manager.get_sessions.assert_awaited_once_with(year=2025)
+
+
+def test_replay_sessions_rejects_a_silly_season(client_with_replay):
+    assert client_with_replay.get("/api/replay/sessions?year=1").status_code == 422

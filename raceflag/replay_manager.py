@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 import httpx
@@ -68,6 +69,19 @@ def _drop_earlier_session(
     return events
 
 
+def _finished(session: dict, now: datetime) -> bool:
+    """True once the session's scheduled end has passed. Index times are local to the track."""
+    try:
+        local = datetime.fromisoformat(session.get("EndDate") or session["StartDate"])
+        offset = session.get("GmtOffset") or "00:00:00"
+        sign = -1 if offset.startswith("-") else 1
+        hours, minutes = offset.lstrip("+-").split(":")[:2]
+        utc = local - sign * timedelta(hours=int(hours), minutes=int(minutes))
+    except (KeyError, ValueError):
+        return False
+    return utc.replace(tzinfo=timezone.utc) <= now
+
+
 class F1LoginRequired(Exception):
     """The archive refused the request (401/403): the F1 login is missing, expired or not accepted."""
 
@@ -108,7 +122,7 @@ class ReplayManager:
         return self._streams_done * 100 // len(REPLAY_STREAMS)
 
     async def get_sessions(self, year: int = 2025) -> list[dict]:
-        """Fetch Index.json and return Race and Sprint sessions."""
+        """Fetch Index.json and return the season's finished sessions, newest first."""
         url = f"{BASE_URL}/{year}/Index.json"
         async with httpx.AsyncClient(timeout=15.0, headers=self._auth_headers()) as client:
             resp = await client.get(url)
@@ -117,28 +131,33 @@ class ReplayManager:
             resp.raise_for_status()
             data = resp.json()
 
-        sessions = []
+        now = datetime.now(timezone.utc)
+        found: list[tuple[str, dict]] = []
         for meeting in data.get("Meetings", []):
             meeting_name = meeting.get("Name", "")
+            if "testing" in meeting_name.lower():
+                continue
             circuit = meeting.get("Circuit", {}).get("ShortName", "")
             for session in meeting.get("Sessions", []):
-                session_type = session.get("Type", "")
-                session_name = session.get("Name", "")
-                if session_type != "Race":
+                path = session.get("Path", "")
+                if not path or not _finished(session, now):
                     continue
-                is_sprint = "sprint" in session_name.lower()
+                session_name = session.get("Name", "")
                 start = session.get("StartDate", "")
-                year_str = start[:4] if start else str(year)
-                label = f"{year_str} {meeting_name}"
-                if is_sprint:
-                    label += " (Sprint)"
-                sessions.append({
+                label = f"{start[:4] or year} {meeting_name}"
+                if session_name != "Race":
+                    label += f" ({session_name})"
+                found.append((start, {
                     "name": label,
-                    "path": session.get("Path", ""),
+                    "path": path,
                     "date": start[:10],
                     "circuit": circuit,
-                })
-        return sessions
+                    "meeting": meeting_name,
+                    "session": session_name,
+                    "round": meeting.get("Number") or 0,
+                }))
+        found.sort(key=lambda item: item[0], reverse=True)
+        return [entry for _, entry in found]
 
     def _auth_headers(self) -> dict:
         return auth_headers(self._get_token(), time.time())

@@ -154,36 +154,72 @@ def _make_index_client(json_data):
     return mock_ctx
 
 
-@pytest.mark.asyncio
-async def test_get_sessions_returns_race_and_sprint():
+def _session(kind, name, start, path="p/", **extra):
+    return {"Type": kind, "Name": name, "StartDate": start, "Path": path, **extra}
+
+
+def _index(*meetings):
+    return {"Meetings": [
+        {"Name": name, "Circuit": {"ShortName": "X"}, "Sessions": list(sessions), **extra}
+        for name, extra, sessions in meetings]}
+
+
+async def _listed(index, year=2025):
     with patch("raceflag.replay_manager.httpx.AsyncClient",
-               return_value=_make_index_client(INDEX_JSON)):
-        sessions = await ReplayManager().get_sessions(year=2025)
-
-    assert len(sessions) == 2
-    names = [s["name"] for s in sessions]
-    assert "2025 British Grand Prix" in names
-    assert "2025 British Grand Prix (Sprint)" in names
-
-
-@pytest.mark.asyncio
-async def test_get_sessions_excludes_qualifying():
-    with patch("raceflag.replay_manager.httpx.AsyncClient",
-               return_value=_make_index_client(INDEX_JSON)):
-        sessions = await ReplayManager().get_sessions(year=2025)
-
-    assert all("Qualifying" not in s["name"] for s in sessions)
+               return_value=_make_index_client(index)):
+        return await ReplayManager().get_sessions(year=year)
 
 
 @pytest.mark.asyncio
-async def test_get_sessions_returns_empty_for_no_race_sessions():
-    data = {"Meetings": [{"Name": "Test GP", "Circuit": {"ShortName": "X"},
-                          "Sessions": [{"Path": "p/", "Type": "Qualifying",
-                                        "Name": "Q", "StartDate": "2025-01-01T00:00:00"}]}]}
-    with patch("raceflag.replay_manager.httpx.AsyncClient",
-               return_value=_make_index_client(data)):
-        sessions = await ReplayManager().get_sessions(year=2025)
-    assert sessions == []
+async def test_get_sessions_lists_every_session_newest_first():
+    sessions = await _listed(_index(
+        ("Bahrain Grand Prix", {"Number": 1}, [
+            _session("Race", "Race", "2025-03-02T18:00:00", "a/race/")]),
+        ("British Grand Prix", {"Number": 12}, [
+            _session("Practice", "Practice 1", "2025-07-04T12:30:00"),
+            _session("Qualifying", "Sprint Qualifying", "2025-07-04T16:30:00"),
+            _session("Race", "Sprint", "2025-07-05T12:00:00"),
+            _session("Qualifying", "Qualifying", "2025-07-05T16:00:00"),
+            _session("Race", "Race", "2025-07-06T15:00:00", "b/race/")]),
+    ))
+    assert [s["session"] for s in sessions] == [
+        "Race", "Qualifying", "Sprint", "Sprint Qualifying", "Practice 1", "Race"]
+    assert sessions[0] == {
+        "name": "2025 British Grand Prix", "path": "b/race/", "date": "2025-07-06",
+        "circuit": "X", "meeting": "British Grand Prix", "session": "Race", "round": 12}
+    assert sessions[1]["name"] == "2025 British Grand Prix (Qualifying)"
+    assert sessions[2]["name"] == "2025 British Grand Prix (Sprint)"
+
+
+@pytest.mark.asyncio
+async def test_get_sessions_leaves_out_testing_unfinished_and_pathless():
+    sessions = await _listed(_index(
+        ("Pre-Season Testing", {}, [_session("Practice", "Practice 1", "2025-02-26T10:00:00")]),
+        ("Future Grand Prix", {}, [_session("Race", "Race", "2099-07-06T15:00:00")]),
+        ("Some Grand Prix", {}, [
+            _session("Race", "Race", "2025-07-06T15:00:00", path=""),
+            _session("Qualifying", "Qualifying", "2025-07-05T16:00:00")]),
+    ))
+    assert [(s["meeting"], s["session"]) for s in sessions] == [("Some Grand Prix", "Qualifying")]
+    assert sessions[0]["round"] == 0
+
+
+@pytest.mark.asyncio
+async def test_get_sessions_uses_the_end_time_at_the_track():
+    from datetime import datetime, timedelta, timezone
+
+    def local(hours_from_now, offset_hours):
+        t = datetime.now(timezone.utc) + timedelta(hours=hours_from_now + offset_hours)
+        return t.strftime("%Y-%m-%dT%H:%M:%S")
+
+    sessions = await _listed(_index(("Some Grand Prix", {}, [
+        # started an hour ago, ends in an hour (track is 10 h behind UTC)
+        _session("Race", "Race", local(-1, -10), EndDate=local(1, -10), GmtOffset="-10:00:00"),
+        # ended an hour ago (track is 11 h ahead of UTC)
+        _session("Qualifying", "Qualifying", local(-3, 11), EndDate=local(-1, 11),
+                 GmtOffset="11:00:00"),
+    ])))
+    assert [s["session"] for s in sessions] == ["Qualifying"]
 
 
 # ── F1 login on archive requests (feature 017) ───────────────────────────────

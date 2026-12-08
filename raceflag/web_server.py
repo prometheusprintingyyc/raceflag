@@ -2,9 +2,10 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
@@ -359,9 +360,9 @@ def create_app(
         _pre_pause_extrapolating: bool = False
 
         @app.get("/api/replay/sessions")
-        async def get_replay_sessions():
-            import datetime
-            year = datetime.datetime.now().year
+        async def get_replay_sessions(year: int | None = Query(None, ge=2018, le=2100)):
+            if year is None:
+                year = datetime.now().year
             try:
                 return await replay_manager.get_sessions(year=year)
             except F1LoginRequired as exc:

@@ -71,7 +71,7 @@ function updateUI(data) {
     if (!isReplay) {
       autoLabel.textContent = 'Switches automatically · Manual override above';
     } else if (rs === 'idle' || rs === 'loading') {
-      autoLabel.textContent = 'Select a race to begin';
+      autoLabel.textContent = 'Select a session to begin';
     } else if (rs === 'ready') {
       autoLabel.textContent = 'Press Play at lights out · Use slider to fine-tune sync';
     } else if (rs === 'playing') {
@@ -1025,10 +1025,16 @@ document.getElementById('btn-f1-signout').addEventListener('click', async () => 
 
 const REPLAY_LOGIN_NEEDED = 'F1 login needed';
 
-// F1 refused the archive: say so in the race list (Settings → F1 Account fixes it).
+// F1 refused the archive: say so in the session menu (Settings → F1 Account fixes it).
 function _showReplayLoginNeeded() {
-  const dropdown = document.getElementById('replay-dropdown');
-  dropdown.innerHTML = `<option value="">${REPLAY_LOGIN_NEEDED}</option>`;
+  _showReplayMessage(REPLAY_LOGIN_NEEDED);
+}
+
+// Nothing to choose: empty the Grand Prix menu, say why, and keep Load off.
+function _showReplayMessage(message) {
+  document.getElementById('replay-gp').innerHTML = '<option value="">—</option>';
+  document.getElementById('replay-gp').disabled = true;
+  document.getElementById('replay-dropdown').innerHTML = `<option value="">${message}</option>`;
   document.getElementById('btn-replay-load').disabled = true;
 }
 
@@ -1070,34 +1076,71 @@ function _syncReplayRows(isReplay, rs, name) {
 }
 
 let _replayListRequested = false;
+let _replaySessions = [];     // the chosen season's finished sessions, newest first
+let _replayListSerial = 0;    // only the latest request may fill the menus
 
-async function _loadReplaySessions() {
+// Fetches the season chosen in the menu. With fallback, an empty season moves on
+// to the one before, so the picker opens on something that can be replayed.
+async function _loadReplaySessions(fallback = true) {
   _replayListRequested = true;
-  const dropdown = document.getElementById('replay-dropdown');
-  if (!dropdown) return;
-  dropdown.innerHTML = '<option value="">Loading races…</option>';
+  const serial = ++_replayListSerial;
+  const season = document.getElementById('replay-season');
+  _showReplayMessage('Loading sessions…');
   const loadBtn = document.getElementById('btn-replay-load');
   loadBtn.textContent = 'Load';
-  loadBtn.disabled = true;
   // Never stops a replay: only called when none is loaded (or one was just stopped).
   await fetchState();
   try {
-    const resp = await fetch('/api/replay/sessions');
+    const resp = await fetch(`/api/replay/sessions?year=${season.value}`);
+    if (serial !== _replayListSerial) return;
     if (resp.status === 401) {
       _showReplayLoginNeeded();
       return;
     }
     if (!resp.ok) throw new Error('fetch failed');
     const sessions = await resp.json();
-    dropdown.innerHTML = '<option value="">Select a race…</option>' +
-      sessions.map(s =>
-        `<option value="${s.path}" data-name="${s.name}">${s.name} · ${s.date}</option>`
-      ).join('');
+    if (serial !== _replayListSerial) return;
+    if (!sessions.length) {
+      const older = [...season.options].map(o => o.value).find(v => Number(v) < Number(season.value));
+      if (fallback && older) {
+        season.value = older;
+        await _loadReplaySessions();
+        return;
+      }
+      _showReplayMessage('No sessions yet');
+      return;
+    }
+    _showReplaySessions(sessions);
   } catch (e) {
-    dropdown.innerHTML = '<option value="">Failed to load</option>';
+    if (serial === _replayListSerial) _showReplayMessage('Failed to load');
   }
 }
 
+function _showReplaySessions(sessions) {
+  _replaySessions = sessions;
+  const meetings = new Map(sessions.map(s => [s.meeting, s.round]));
+  const gp = document.getElementById('replay-gp');
+  gp.innerHTML = [...meetings].map(([name, round]) =>
+    `<option value="${name}">${round ? `R${round} · ` : ''}${name}</option>`).join('');
+  gp.disabled = false;
+  _showMeetingSessions(gp.value);
+}
+
+function _showMeetingSessions(meeting) {
+  const dropdown = document.getElementById('replay-dropdown');
+  dropdown.innerHTML = _replaySessions.filter(s => s.meeting === meeting).map(s => {
+    // Calendar date at the track: parsed as local midnight so it never shifts a day.
+    const day = new Date(`${s.date}T00:00:00`)
+      .toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    return `<option value="${s.path}" data-name="${s.name}">${s.session} · ${day}</option>`;
+  }).join('');
+  document.getElementById('btn-replay-load').disabled = !dropdown.value;
+}
+
+document.getElementById('replay-season').addEventListener('change', () => _loadReplaySessions(false));
+document.getElementById('replay-gp').addEventListener('change', function () {
+  _showMeetingSessions(this.value);
+});
 document.getElementById('replay-dropdown').addEventListener('change', function () {
   document.getElementById('btn-replay-load').disabled = !this.value;
 });

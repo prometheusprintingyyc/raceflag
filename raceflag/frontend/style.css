@@ -232,10 +232,18 @@ body {
 .replay-playback-row { display: flex; gap: 8px; align-items: center; }
 .replay-playback-row { display: none; }
 
+.replay-idle-row { flex-direction: column; align-items: stretch; gap: 10px; }
+.replay-pick-row { display: flex; gap: 8px; }
+.replay-field {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px;
+  font-size: 9px; text-transform: uppercase; letter-spacing: 1.5px; color: #a0a0a0;
+}
+.replay-field.season { flex: 0 0 96px; }
 .replay-dropdown {
-  flex: 1; padding: 8px 10px; border-radius: 6px; font-size: 13px;
+  width: 100%; min-height: 44px; padding: 0 10px; border-radius: 6px; font-size: 13px; font-family: inherit;
   background: #1a1a1a; border: 1px solid #333; color: #eee;
 }
+.btn-replay-action.btn-replay-load { min-height: 48px; font-size: 14px; font-weight: 700; }
 .replay-race-chip {
   flex: 1; padding: 8px 12px; border-radius: 6px; font-size: 13px;
   background: #1a1a1a; border: 1px solid #333; color: #eee; overflow: hidden;
