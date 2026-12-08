@@ -176,7 +176,8 @@ function updateUI(data) {
 
   const nr = data.next_race || {};
   document.getElementById('nr-flag').textContent = nr.country_flag || '';
-  document.getElementById('nr-name').textContent = nr.name || '—';
+  document.getElementById('nr-name').textContent = nr.name || (nr.awaiting_season
+    ? `Season complete – ${nr.awaiting_season} calendar coming soon` : '—');
   document.getElementById('nr-meta').textContent = nr.circuit ? `${nr.circuit} · Round ${nr.round_number}` : '';
   document.getElementById('nr-date').textContent = nr.race_date || '';
   updateCountdown(nr.race_datetime_utc || nr.race_date);
@@ -234,7 +235,7 @@ function renderConstructorStandings(standings) {
 }
 
 function updateCountdown(raceDateStr) {
-  if (!raceDateStr) return;
+  if (!raceDateStr) { document.getElementById('nr-countdown').textContent = ''; return; }
   try {
     const raceDate = new Date(raceDateStr);
     const now = new Date();

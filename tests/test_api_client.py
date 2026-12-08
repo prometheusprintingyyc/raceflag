@@ -125,9 +125,70 @@ async def test_fetch_driver_standings_returns_empty_on_network_error(mocker: Moc
     assert result == []
 
 
-@pytest.mark.asyncio
-async def test_fetch_next_race_returns_empty_on_network_error(mocker: MockerFixture):
+# ── Off-season: look ahead to next year, and tell "no race" from "no answer" ──
+
+def _calendar(season, *dates):
+    return {"MRData": {"RaceTable": {"season": str(season), "Races": [
+        {
+            "round": str(i + 1),
+            "raceName": f"{season} race {i + 1}",
+            "Circuit": {"circuitName": "Track", "Location": {"locality": "Town", "country": "Italy"}},
+            "date": d,
+        }
+        for i, d in enumerate(dates)
+    ]}}}
+
+
+def _calendar_client(mocker, calendars: dict):
+    """calendars maps the URL's season part ("current", "2027") to a reply or an Exception."""
     client = JolpicaClient()
-    mocker.patch.object(client, "_get", side_effect=Exception("network error"))
-    result = await client.fetch_next_race()
-    assert result.name == ""
+
+    async def fake_get(url, **kwargs):
+        reply = calendars[url.rsplit("/", 1)[1].removesuffix(".json")]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    mocker.patch.object(client, "_get", side_effect=fake_get)
+    mocker.patch("raceflag.api_client.date_today", return_value="2026-12-08")
+    return client
+
+
+@pytest.mark.asyncio
+async def test_next_race_comes_from_next_year_when_this_season_is_over(mocker):
+    client = _calendar_client(mocker, {
+        "current": _calendar(2026, "2026-12-06"),
+        "2027": _calendar(2027, "2027-03-07", "2027-03-14"),
+    })
+    race = await client.fetch_next_race()
+    assert race.name == "2027 race 1"
+    assert race.awaiting_season == 0
+
+
+@pytest.mark.asyncio
+async def test_next_race_reports_the_season_being_waited_for(mocker):
+    client = _calendar_client(mocker, {
+        "current": _calendar(2026, "2026-12-06"),
+        "2027": _calendar(2027),
+    })
+    race = await client.fetch_next_race()
+    assert race.name == ""
+    assert race.awaiting_season == 2027
+
+
+@pytest.mark.asyncio
+async def test_empty_current_calendar_waits_for_that_season_not_the_one_after(mocker):
+    client = _calendar_client(mocker, {"current": _calendar(2027)})
+    race = await client.fetch_next_race()
+    assert race.awaiting_season == 2027
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("calendars", [
+    {"current": Exception("down")},
+    {"current": _calendar(2026, "2026-12-06"), "2027": Exception("down")},
+    {"current": {}},
+])
+async def test_next_race_is_none_when_the_calendar_could_not_be_read(mocker, calendars):
+    client = _calendar_client(mocker, calendars)
+    assert await client.fetch_next_race() is None

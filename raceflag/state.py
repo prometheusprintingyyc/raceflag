@@ -138,6 +138,7 @@ class NextRace:
     round_number: int = 0
     race_date: str = ""
     race_datetime_utc: str = ""
+    awaiting_season: int = 0  # set, with no race, while that season's calendar has none to come
 
 
 @dataclass

@@ -162,10 +162,13 @@ async def _refresh_standings_loop(client: JolpicaClient, state: AppState) -> Non
             continue
         if drivers or constructors:
             state.set_standings(drivers, constructors)
+        # Independent of the standings, which are empty until a new season's first race.
+        # None means the calendar couldn't be read: keep the last race shown.
+        if next_race is not None:
             state.set_next_race(next_race)
-        # Retry in 60 s if either standings fetch returned empty (e.g. network
-        # not ready at startup); only wait the full 4-hour cycle when both succeeded.
-        if drivers and constructors:
+        # Retry in 60 s if a standings fetch returned empty (e.g. network not ready at
+        # startup) or the calendar failed; only wait the full 4-hour cycle when all succeeded.
+        if drivers and constructors and next_race is not None:
             await asyncio.sleep(4 * 3600)
         else:
             await asyncio.sleep(60)

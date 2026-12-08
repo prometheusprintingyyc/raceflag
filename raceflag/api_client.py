@@ -62,29 +62,38 @@ class JolpicaClient:
             ))
         return result
 
-    async def fetch_next_race(self) -> NextRace:
-        try:
-            data = await self._get(f"{BASE_URL}/f1/current.json")
-        except Exception:
-            return NextRace()
-        try:
-            races = data["MRData"]["RaceTable"]["Races"]
-        except (KeyError, IndexError):
-            return NextRace()
+    async def _calendar(self, season: str) -> tuple[int, list]:
+        """(season year, races) for "current" or a year. Raises if it can't be read."""
+        data = await self._get(f"{BASE_URL}/f1/{season}.json")
+        table = data["MRData"]["RaceTable"]
+        return int(table.get("season") or date_today()[:4]), table["Races"]
+
+    async def fetch_next_race(self) -> NextRace | None:
+        """The next race; an empty one naming the awaited season if no calendar has a race
+        to come; None if the calendar couldn't be read."""
         today = date_today()
-        for race in races:
-            if race["date"] >= today:
-                country = race["Circuit"]["Location"]["country"]
-                dt = datetime.strptime(race["date"], "%Y-%m-%d")
-                race_time = race.get("time", "")
-                race_datetime_utc = f"{race['date']}T{race_time}" if race_time else ""
-                return NextRace(
-                    name=race["raceName"],
-                    circuit=race["Circuit"]["circuitName"],
-                    venue=race["Circuit"]["Location"]["locality"],
-                    country_flag=COUNTRY_FLAGS.get(country, ""),
-                    round_number=int(race["round"]),
-                    race_date=dt.strftime("%A %d %B %Y"),
-                    race_datetime_utc=race_datetime_utc,
-                )
-        return NextRace()
+        try:
+            season, races = await self._calendar("current")
+            upcoming = [r for r in races if r["date"] >= today]
+            if races and not upcoming:
+                # Season over: "current" may not have moved on to the next one yet.
+                season += 1
+                _, races = await self._calendar(str(season))
+                upcoming = [r for r in races if r["date"] >= today]
+            if not upcoming:
+                return NextRace(awaiting_season=season)
+            race = upcoming[0]
+            country = race["Circuit"]["Location"]["country"]
+            dt = datetime.strptime(race["date"], "%Y-%m-%d")
+            race_time = race.get("time", "")
+            return NextRace(
+                name=race["raceName"],
+                circuit=race["Circuit"]["circuitName"],
+                venue=race["Circuit"]["Location"]["locality"],
+                country_flag=COUNTRY_FLAGS.get(country, ""),
+                round_number=int(race["round"]),
+                race_date=dt.strftime("%A %d %B %Y"),
+                race_datetime_utc=f"{race['date']}T{race_time}" if race_time else "",
+            )
+        except Exception:
+            return None
