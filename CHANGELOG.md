@@ -15,6 +15,7 @@ All notable changes to RaceFlag are documented here.
 - Pausing a replay while the session clock is stopped (red flag, between qualifying parts) no longer takes time off the clock
 
 ### Added
+- **"Can't reach RaceFlag" banner** when updates stop for about 6 seconds, saying how old the information is; it clears by itself
 - **A replay stops by itself** 2 minutes after the session finishes (after Q3 in qualifying) and returns to the picker
 - **Jump to a point in a replay**: a **Jump to** box under Play/Resume. Type the lap your recording shows (races and sprints) or the time left (practice and qualifying, with Q1/Q2/Q3), press **Go**, then start both together. Positions, weather, messages, clock and flag show as they were at that moment. Go never starts playback; pause first to jump during a replay. Not yet tried against a real session on a unit. New route `POST /api/replay/jump`; `/api/state` adds `replay_jump`. Pausing fills the box with the lap or time left you paused at, and selects the qualifying part
 - **Replay practice and qualifying too**: the replay bar now has **Season** (2026 or 2025), **Grand Prix** and **Session** menus with a large Load button, in place of one list of races. It opens on the latest finished session. Practice and qualifying playback has not been tried on a unit yet. `GET /api/replay/sessions` takes `?year=`, returns every finished session newest first, and adds `meeting`, `session` and `round`

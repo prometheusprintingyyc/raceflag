@@ -24,6 +24,7 @@ function _formatSeconds(totalSec) {
 }
 
 function _tickClock() {
+  if (_contactLost) return;  // don't count on while showing old information
   if (!_clockBase || !_clockBase.extrapolating) return;
   const elapsed = (Date.now() - _clockBase.receivedAt) / 1000;
   const remaining = _clockBase.totalSeconds - elapsed;
@@ -57,11 +58,47 @@ function _setClock(s, serverTime) {
   else el.textContent = s.time_remaining;
 }
 
+// ── Lost contact ────────────────────────────────────────────────────────────
+// Updates stopping would otherwise just look like a frozen page.
+const LOST_AFTER_MS = 6000;   // three missed polls
+let _lastHeard = Date.now();
+let _shownSince = Date.now();  // a tab left in the background gets a moment on return
+let _contactLost = false;
+
+function _setContactLost(lost) {
+  _contactLost = lost;
+  document.getElementById('lost-contact').style.display = lost ? 'block' : 'none';
+  document.body.classList.toggle('stale', lost);
+}
+
+function _heardFromBox() {
+  _lastHeard = Date.now();
+  if (_contactLost) _setContactLost(false);
+}
+
+// By elapsed time, not failed requests: a request can hang for minutes without failing.
+function _checkContact() {
+  if (document.hidden || Date.now() - Math.max(_lastHeard, _shownSince) < LOST_AFTER_MS) return;
+  const seconds = Math.round((Date.now() - _lastHeard) / 1000);
+  const minutes = Math.floor(seconds / 60);
+  document.getElementById('lost-contact-age').textContent =
+    minutes ? `${minutes} minute${minutes > 1 ? 's' : ''}` : `${seconds} seconds`;
+  _setContactLost(true);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  _shownSince = Date.now();
+  fetchState();
+});
+// ── Lost contact end ────────────────────────────────────────────────────────
+
 async function fetchState() {
   try {
     const resp = await fetch('/api/state');
     if (!resp.ok) return;
     const data = await resp.json();
+    _heardFromBox();
     updateUI(data);
   } catch (e) {
     console.warn('state fetch failed', e);
@@ -1379,6 +1416,7 @@ fetch('/api/time/sync', {
 })();
 _renderLedMode();
 setInterval(fetchState, POLL_MS);
+setInterval(_checkContact, 1000);
 setInterval(_tickClock, 200);  // often, so each second changes on time
 
 // "Send to RaceFlag" bookmark lands here as #f1login=<login-session cookie>.
