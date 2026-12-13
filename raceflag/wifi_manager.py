@@ -32,7 +32,8 @@ address=/#/{HOTSPOT_IP}
 CONNECT_TIMEOUT = 30
 CONNECT_FAIL_THRESHOLD = 2
 RECONNECT_FAIL_THRESHOLD = 10
-MAX_HOTSPOT_ATTEMPTS = 3
+MAX_HOTSPOT_ATTEMPTS = 3  # quick rejoin tries before slowing down
+SLOW_RETRY_ROUNDS = 5     # then one try per this many 2-minute rounds
 
 
 class WiFiManager:
@@ -47,6 +48,7 @@ class WiFiManager:
         self._task: asyncio.Task | None = None
         self._ever_connected = False
         self._hotspot_attempt_count = 0
+        self._rounds_since_attempt = 0
         self._scan_cache: list[str] = []
 
     def is_connected(self) -> bool:
@@ -209,24 +211,22 @@ class WiFiManager:
                     self._connected = True
                     self._ever_connected = True
                     await self._sync_nm_wifi_to_config()
-                elif await self._check_configured_available():
-                    await self.disable_hotspot()
-                    success = await self._connect_to_configured()
-                    if not success:
-                        self._hotspot_attempt_count += 1
-                        await self.enable_hotspot()
-                        if self._hotspot_attempt_count >= MAX_HOTSPOT_ATTEMPTS:
-                            logger.warning(
-                                "WiFi connect failed %d times — clearing credentials",
-                                self._hotspot_attempt_count,
-                            )
-                            self._config.wifi_ssid = ""
-                            self._config.wifi_password = ""
-                            if self._config_path:
-                                save_config(self._config, self._config_path)
+                else:
+                    self._rounds_since_attempt += 1
+                    # A try takes the setup hotspot down for a while, so after a few failures
+                    # try less often. The saved network is never forgotten.
+                    due = (self._hotspot_attempt_count < MAX_HOTSPOT_ATTEMPTS
+                           or self._rounds_since_attempt >= SLOW_RETRY_ROUNDS)
+                    if due and await self._check_configured_available():
+                        self._rounds_since_attempt = 0
+                        await self.disable_hotspot()
+                        if await self._rejoin():
                             self._hotspot_attempt_count = 0
-                    else:
-                        self._hotspot_attempt_count = 0
+                            self._connected = True
+                            self._ever_connected = True
+                        else:
+                            self._hotspot_attempt_count += 1
+                            await self.enable_hotspot()
                 await asyncio.sleep(120)
             else:
                 ok = await self._check_connectivity()
@@ -269,6 +269,24 @@ class WiFiManager:
             return self._config.wifi_ssid.encode() in stdout
         except Exception:
             return False
+
+    async def _rejoin(self) -> bool:
+        """Connect to the saved network just after the hotspot has let go of wlan0."""
+        # NM needs a moment and a fresh scan first: without them nmcli fails at once
+        # with "network not found".
+        await asyncio.sleep(3)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "nmcli", "device", "wifi", "rescan",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await proc.communicate()
+            await asyncio.sleep(5)
+        except Exception:
+            pass
+        # NM may have reconnected on its own meanwhile, in which case nmcli reports an error.
+        return await self._connect_to_configured() or await self._has_network_address()
 
     async def _connect_to_configured(self) -> bool:
         ssid = self._config.wifi_ssid
@@ -444,21 +462,5 @@ class WiFiManager:
             save_config(self._config, self._config_path)
         self._hotspot_attempt_count = 0
         await self.disable_hotspot()
-        # Wait for NM to bring wlan0 back up after hostapd releases it, then
-        # trigger a scan so nmcli can find the SSID before attempting to connect.
-        # Without this, nmcli fails immediately with "network not found" because
-        # NM has no scan results yet and returns a non-zero exit code instantly.
-        await asyncio.sleep(3)
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "nmcli", "device", "wifi", "rescan",
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            await proc.communicate()
-            await asyncio.sleep(5)
-        except Exception:
-            pass
-        success = await self._connect_to_configured()
-        if not success:
+        if not await self._rejoin():
             await self.enable_hotspot()
