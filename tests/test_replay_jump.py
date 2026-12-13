@@ -319,3 +319,44 @@ async def test_pause_takes_effect_while_catching_up():
     await asyncio.sleep(0.05)
     assert len(fed) == done < 500
     rm.stop()
+
+
+# ── A replay ends 2 minutes after the session does ──────────────────────────
+
+def _status(*rows):
+    return [(t, "SessionStatus", {"Status": s}) for t, s in rows]
+
+
+@pytest.mark.parametrize("events, expected", [
+    (_status((0, "Started"), (3600, "Finished"), (3900, "Finalised"), (4000, "Ends")), 3720),
+    # qualifying: only the last part counts
+    (_status((0, "Started"), (1080, "Finished"), (1085, "Inactive"), (1500, "Started"),
+             (2400, "Finished"), (2405, "Inactive"), (2900, "Started"), (3620, "Finished")), 3740),
+    # still running, or stopped by a red flag: play what there is
+    (_status((0, "Started"), (600, "Aborted"), (605, "Inactive")), None),
+    (_status((0, "Started"), (600, "Finished"), (900, "Started")), None),
+    (_status((0, "Started"), (600, "Aborted"), (900, "Ends")), 1020),
+])
+def test_when_a_replay_ends(events, expected):
+    rm = ReplayManager()
+    rm._events = events
+    assert rm.end_time() == expected
+
+
+@pytest.mark.asyncio
+async def test_playback_stops_2_minutes_after_the_finish():
+    fed = []
+    rm = ReplayManager(on_feed=lambda topic, data, snapshot: fed.append(data.get("n")))
+    rm._events = _status((0, "Started"), (10, "Finished")) + [
+        (100, "TimingData", {"n": "cool-down lap"}), (500, "TimingData", {"n": "much later"})]
+    clock = [1000.0]
+
+    async def sleep(seconds):
+        clock[0] += seconds or 0
+
+    with patch("raceflag.replay_manager.time.monotonic", lambda: clock[0]), \
+            patch("raceflag.replay_manager.asyncio.sleep", sleep):
+        await rm.play()
+        await rm._task
+    assert "cool-down lap" in fed and "much later" not in fed
+    assert clock[0] - 1000.0 == pytest.approx(130, abs=0.1)  # finish at 10 s, plus 2 minutes

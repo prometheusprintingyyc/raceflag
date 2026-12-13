@@ -94,6 +94,9 @@ def _clock_seconds(text: str) -> int | None:
         return None
 
 
+END_AFTER_SECONDS = 120  # a replay plays this long past the end of its session
+
+
 class F1LoginRequired(Exception):
     """The archive refused the request (401/403): the F1 login is missing, expired or not accepted."""
 
@@ -155,6 +158,20 @@ class ReplayManager:
             if topic == "LapCount" and str(data.get("CurrentLap")) == str(lap):
                 return race_time
         return None
+
+    def end_time(self) -> float | None:
+        """Race time at which playback stops: 2 minutes after the session finishes (the
+        last part, in qualifying). None if the recording never says it did."""
+        finished = None
+        for race_time, topic, data in self._events:
+            if topic != "SessionStatus":
+                continue
+            status = _session_status(data)
+            if status == "Started":
+                finished = None  # another part, or a restart
+            elif status in ("Finished", "Finalised", "Ends") and finished is None:
+                finished = race_time
+        return None if finished is None else finished + END_AFTER_SECONDS
 
     def _part_windows(self) -> list[tuple[float, float]]:
         """(after, up to) for each qualifying part. A part begins with a Started that follows
@@ -440,6 +457,7 @@ class ReplayManager:
             self._on_feed("TrackStatus", self._last_pre_race_track_status, False)
 
         # Real-time playback from lights-out onwards
+        end = self.end_time()
         for race_time, topic, data in self._events[self._next_index:]:
             if race_time < 0:
                 continue
@@ -454,10 +472,13 @@ class ReplayManager:
                 if self._paused:
                     await asyncio.sleep(0.05)
                     continue
-                remaining = (self._play_wall_origin + race_time + self._sync_offset) - time.monotonic()
+                due = race_time if end is None else min(race_time, end)
+                remaining = (self._play_wall_origin + due + self._sync_offset) - time.monotonic()
                 if remaining <= 0:
                     break
                 await asyncio.sleep(min(remaining, 0.05))
+            if end is not None and race_time > end:
+                break  # the session is over; the rest of the recording is not played
 
             if self._on_feed:
                 self._on_feed(topic, data, False)
