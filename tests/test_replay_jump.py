@@ -360,3 +360,44 @@ async def test_playback_stops_2_minutes_after_the_finish():
         await rm._task
     assert "cool-down lap" in fed and "much later" not in fed
     assert clock[0] - 1000.0 == pytest.approx(130, abs=0.1)  # finish at 10 s, plus 2 minutes
+
+
+# ── Jumping in a session loaded after another replay ran to its end ─────────
+
+def test_jump_before_play_keeps_the_session_after_an_earlier_replay_finished(tmp_path):
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from raceflag.config import Config
+    from raceflag.web_server import create_app
+
+    streams = dict(SessionInfo=RACE["SessionInfo"], LapCount=RACE["LapCount"],
+                   SessionStatus=_stream(("00:10:00.000", {"Status": "Started"})))
+    streams["LapCount"] = _stream(("00:00:02.000", {"CurrentLap": 1}),
+                                  ("00:10:00.050", {"CurrentLap": 2}))  # over in 50 ms
+
+    async def get(url, **_):
+        topic = url.rsplit("/", 1)[1].removesuffix(".jsonStream")
+        return MagicMock(status_code=200 if topic in streams else 404, text=streams.get(topic, ""))
+
+    ctx = MagicMock()
+    ctx.__aenter__ = AsyncMock(return_value=MagicMock(get=get))
+    ctx.__aexit__ = AsyncMock(return_value=False)
+    state, replay = AppState(), ReplayManager()
+    app = create_app(state=state, config=Config(), led=MagicMock(),
+                     config_path=tmp_path / "c.json", replay_manager=replay)
+
+    with TestClient(app) as client, \
+            patch("raceflag.replay_manager.httpx.AsyncClient", return_value=ctx):
+        client.post("/api/replay/load", json={"session_path": "p/", "session_name": "FP1"})
+        client.post("/api/replay/play")
+        for _ in range(100):
+            if state.replay_status == "idle":
+                break
+            time.sleep(0.02)
+        assert state.replay_status == "idle"
+        client.post("/api/replay/load", json={"session_path": "p/", "session_name": "FP2"})
+        assert client.post("/api/replay/jump", json={"lap": 2}).status_code == 200
+        time.sleep(0.1)
+        assert state.replay_status == "ready"

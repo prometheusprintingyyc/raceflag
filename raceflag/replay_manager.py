@@ -392,6 +392,12 @@ class ReplayManager:
         """Download all timing streams and return the count of real-time events (race_time >= 0)."""
         base = f"{BASE_URL}/{path}"
         self._streams_done = 0
+        # Drop the last replay's playback. A finished one left here would look to a jump
+        # like this session ending, and close it.
+        if self._task:
+            self._task.cancel()
+            self._task = None
+        self._paused = False
         async with httpx.AsyncClient(timeout=30.0, headers=self._auth_headers()) as client:
             results = await asyncio.gather(
                 *[self._fetch_stream(client, base, topic) for topic in REPLAY_STREAMS],
