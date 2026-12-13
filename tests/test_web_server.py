@@ -930,3 +930,10 @@ def test_jump_to_a_lap(jump_client, replay_manager):
     replay_manager.find_lap = MagicMock(return_value=None)
     resp = jump_client.post("/api/replay/jump", json={"lap": 80})
     assert resp.status_code == 404 and resp.json()["detail"] == "This race had no lap 80."
+
+
+def test_state_says_what_time_the_box_thinks_it_is(client):
+    from datetime import datetime, timezone
+    before = datetime.now(timezone.utc)
+    stamp = datetime.fromisoformat(client.get("/api/state").json()["server_time"].replace("Z", "+00:00"))
+    assert abs((stamp - before).total_seconds()) < 2

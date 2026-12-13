@@ -7,6 +7,7 @@ All notable changes to RaceFlag are documented here.
 ## [Unreleased]
 
 ### Fixed
+- The remaining-time clock no longer jumps between Pause and Play when the phone or computer's clock differs from the box's, and counts down smoothly. `/api/state` adds `server_time`
 - Pausing a replay while the session clock is stopped (red flag, between qualifying parts) no longer takes time off the clock
 
 ### Added

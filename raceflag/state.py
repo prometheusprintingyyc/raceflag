@@ -303,6 +303,8 @@ class AppState:
     def to_dict(self) -> dict:
         with self._lock:
             return {
+                # Lets the page age time_remaining_at without trusting its own clock.
+                "server_time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
                 "track_status": self.display_track_status,
                 "flag_color": FLAG_COLORS.get(self.display_track_status, FLAG_COLORS["unknown"]),
                 "demo_mode": self.demo_mode,

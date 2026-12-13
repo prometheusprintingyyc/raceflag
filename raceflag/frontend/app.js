@@ -3,6 +3,7 @@ let manualView = null;
 let replayMode = false;
 let _savedDelay = 0;
 let _clockBase = null;
+let _clockKey = '';    // the reading _clockBase was made from
 
 function _parseRemainingToSeconds(timeStr) {
   if (!timeStr) return null;
@@ -28,6 +29,32 @@ function _tickClock() {
   const remaining = _clockBase.totalSeconds - elapsed;
   const el = document.getElementById('time-remaining');
   if (el) el.textContent = remaining > 0 ? _formatSeconds(remaining) : '0:00';
+}
+
+// The box's reading is aged by the box's own clock, then counted down on this device's.
+// The two clocks are never compared, so it doesn't matter if they disagree.
+function _setClock(s, serverTime) {
+  const el = document.getElementById('time-remaining');
+  const totalSeconds = s.time_remaining ? _parseRemainingToSeconds(s.time_remaining) : null;
+  if (totalSeconds === null) {
+    _clockBase = null;
+    _clockKey = '';
+    el.textContent = s.time_remaining || '—';
+    return;
+  }
+  const key = `${s.time_remaining}|${s.time_remaining_at}|${!!s.extrapolating}`;
+  // Once per reading: redoing it on every poll would make the count jitter with the network.
+  if (key !== _clockKey) {
+    _clockKey = key;
+    const takenAt = s.time_remaining_at ? Date.parse(s.time_remaining_at) : NaN;
+    let receivedAt = Date.now();
+    if (!Number.isNaN(takenAt)) {
+      receivedAt = serverTime ? receivedAt - Math.max(0, Date.parse(serverTime) - takenAt) : takenAt;
+    }
+    _clockBase = { totalSeconds, receivedAt, extrapolating: !!s.extrapolating };
+  }
+  if (_clockBase.extrapolating) _tickClock();
+  else el.textContent = s.time_remaining;
 }
 
 async function fetchState() {
@@ -141,18 +168,7 @@ function updateUI(data) {
   document.getElementById('session-lap').textContent =
     _remaining !== null ? `${_remaining}/${s.total_laps} laps remaining` :
     s.current_lap ? `Lap ${s.current_lap}` : '';
-  if (s.time_remaining) {
-    const totalSeconds = _parseRemainingToSeconds(s.time_remaining);
-    const receivedAt = s.time_remaining_at ? new Date(s.time_remaining_at).getTime() : Date.now();
-    if (totalSeconds !== null) _clockBase = { totalSeconds, receivedAt, extrapolating: !!s.extrapolating };
-  } else {
-    _clockBase = null;
-  }
-  if (!_clockBase || !_clockBase.extrapolating) {
-    document.getElementById('time-remaining').textContent = s.time_remaining || '—';
-  } else {
-    _tickClock();
-  }
+  _setClock(s, data.server_time);
 
   const w = data.weather || {};
   document.getElementById('air-temp').textContent = w.air_temp != null ? `${w.air_temp}°C` : '—';
@@ -1363,7 +1379,7 @@ fetch('/api/time/sync', {
 })();
 _renderLedMode();
 setInterval(fetchState, POLL_MS);
-setInterval(_tickClock, 1000);
+setInterval(_tickClock, 200);  // often, so each second changes on time
 
 // "Send to RaceFlag" bookmark lands here as #f1login=<login-session cookie>.
 (function _receiveF1Login() {
