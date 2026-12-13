@@ -181,6 +181,19 @@ class ReplayManager:
         bounds = [float("-inf"), *ends, float("inf")]
         return [(bounds[i], bounds[i + 1]) for i in range(parts)]
 
+    def part_at(self, race_time: float) -> int | None:
+        """The qualifying part (1-3) that a moment falls in."""
+        for number, (after, up_to) in enumerate(self._part_windows(), start=1):
+            if after < race_time <= up_to:
+                return min(number, 3)
+        return None
+
+    @property
+    def current_time(self) -> float:
+        """Race time playback has reached."""
+        now = self._pause_wall if self._paused else time.monotonic()
+        return max(0.0, now - self._play_wall_origin - self._sync_offset)
+
     def _clock_events(self) -> list[tuple[float, int, bool]]:
         found = []
         for race_time, topic, data in self._events:

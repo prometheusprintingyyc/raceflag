@@ -476,6 +476,10 @@ def create_app(
             replay_manager.pause()
             _pre_pause_extrapolating = state.session.extrapolating
             state.freeze_countdown()
+            info = state.replay_jump
+            if info and info.get("parts"):
+                part = replay_manager.part_at(replay_manager.current_time)
+                state.set_replay_jump({**info, "part": part})
             state.set_replay_state(mode=True, status="paused",
                                    session_name=replay_manager._session_name)
             return {"status": "paused"}

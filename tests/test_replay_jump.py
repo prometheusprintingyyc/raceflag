@@ -250,3 +250,40 @@ def test_jumping_forwards_and_back_through_a_race(tmp_path):
         assert state.session.extrapolating is True
         client.post("/api/replay/stop")
         assert state.replay_jump is None and replay.jump_info is None
+
+
+# ── Pausing fills the box with where you are ────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_part_at_the_current_position():
+    rm = await _loaded(QUALI)
+    assert [rm.part_at(_at(t)) for t in ("00:20:00", "00:45:00", "00:55:00", "01:10:00")] == [1, 2, 2, 3]
+
+
+def test_pause_leaves_a_stopped_clock_alone():
+    state = AppState()
+    state.set_clock("00:10:00", False)
+    state.session.time_remaining_at = "2020-01-01T00:00:00.000Z"
+    state.freeze_countdown()
+    assert state.session.time_remaining == "00:10:00"
+
+
+def test_pause_says_which_part_it_is_in(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from raceflag.config import Config
+    from raceflag.web_server import create_app
+
+    state = AppState()
+    rm = MagicMock()
+    rm._session_name = "Q"
+    rm.current_time = 2000.0
+    rm.part_at = MagicMock(return_value=2)
+    app = create_app(state=state, config=Config(), led=MagicMock(),
+                     config_path=tmp_path / "c.json", replay_manager=rm)
+    state.set_replay_state(True, "playing")
+    state.set_replay_jump({"by": "time", "parts": ["Q1", "Q2", "Q3"]})
+    with TestClient(app) as client:
+        client.post("/api/replay/pause")
+        assert client.get("/api/state").json()["replay_jump"]["part"] == 2
+    rm.part_at.assert_called_once_with(2000.0)

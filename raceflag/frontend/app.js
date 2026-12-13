@@ -1188,6 +1188,7 @@ function _renderJumpParts() {
 function _syncReplayJump(isReplay, rs, data) {
   const info = (rs === 'idle' || rs === 'loading') ? null : data.replay_jump || null;
   const key = info ? `${data.replay_session_name}|${info.by}|${info.parts.join()}` : '';
+  const justPaused = rs === 'paused' && (_jumpStatus !== 'paused' || key !== _jumpKey);
   _jumpStatus = rs;
   if (key !== _jumpKey) {
     _jumpKey = key;
@@ -1203,8 +1204,23 @@ function _syncReplayJump(isReplay, rs, data) {
     _jumped = false;
     _jumpHint();
   }
+  if (info && justPaused) _fillJumpFromPause(info, data.session || {});
   document.getElementById('replay-jump').style.display =
     (isReplay && info && (rs === 'ready' || rs === 'paused')) ? 'block' : 'none';
+}
+
+// Start the box from where the replay was paused, not from the last jump.
+function _fillJumpFromPause(info, session) {
+  const input = document.getElementById('replay-jump-input');
+  if (info.by === 'lap') {
+    input.value = session.current_lap ? String(session.current_lap) : '';
+  } else {
+    const left = _parseTimeLeft(session.time_remaining || '');
+    input.value = left === null ? '' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    if (info.part) _jumpPart = info.part;
+    _renderJumpParts();
+  }
+  _jumpHint();
 }
 
 async function _replayJump() {

@@ -263,6 +263,8 @@ class AppState:
         with self._lock:
             if not self.session.time_remaining or not self.session.time_remaining_at:
                 return
+            if not self.session.extrapolating:
+                return  # already stopped (red flag, between parts): nothing has run down
             try:
                 parts = self.session.time_remaining.split(":")
                 remaining_secs = int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])

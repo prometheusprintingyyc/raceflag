@@ -27,6 +27,8 @@ RaceFlag, presses Go, then starts both together.
   `Inactive`) with no `Aborted` since the previous `Started` (a red flag stays in its part).
 - A lap or time the session never had says so and changes nothing.
 - The sync offset is kept. Stop or a new load returns to the start.
+- Pausing fills the box with the lap or time left at that moment (and the qualifying part), in
+  place of what was typed before.
 
 ## Interface
 
