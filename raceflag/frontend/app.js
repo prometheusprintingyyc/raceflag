@@ -94,7 +94,7 @@ document.addEventListener('visibilitychange', () => {
 // ── Lost contact end ────────────────────────────────────────────────────────
 
 // ── Delay bar ───────────────────────────────────────────────────────────────
-// One slider, two jobs, chosen by the page it is on: LED Delay on Live Race, Replay
+// One slider, two jobs, chosen by the page it is on: LED Delay on Live Race, Sync
 // Offset on Replay, whether or not a replay is loaded.
 let _barIsReplay = null;    // not set up yet
 let _shownOffset = null;   // last offset taken from the box, so a poll doesn't undo a drag
