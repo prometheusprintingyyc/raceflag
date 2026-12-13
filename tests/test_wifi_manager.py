@@ -188,7 +188,6 @@ async def test_monitor_loop_reenables_hotspot_immediately_on_failed_auto_reconne
         call_count += 1
         manager._running = False
         return False
-    mocker.patch.object(manager, "_check_configured_available", new=AsyncMock(return_value=True))
     mocker.patch.object(manager, "_connect_to_configured", side_effect=mock_connect)
     mocker.patch.object(manager, "disable_hotspot", new=AsyncMock())
     mocker.patch.object(manager, "enable_hotspot", new=AsyncMock())
@@ -200,8 +199,9 @@ async def test_monitor_loop_reenables_hotspot_immediately_on_failed_auto_reconne
     assert manager._hotspot_attempt_count == 1
 
 
-def _hotspot_loop(manager, mocker, cycles, connects, address=False):
-    """Run the hotspot side of the monitor for `cycles` rounds, the saved network in sight.
+def _hotspot_loop(manager, mocker, cycles, connects, address=False, stations=b""):
+    """Run the hotspot side of the monitor for `cycles` 2-minute rounds. A scan from the
+    hotspot would find nothing, as on a Pi; `stations` is what `iw station dump` prints.
     Returns the order of calls and the round each rejoin was tried in."""
     events, tried = [], []
     state = {"cycle": 0}
@@ -222,12 +222,12 @@ def _hotspot_loop(manager, mocker, cycles, connects, address=False):
     async def run(*cmd, **_):
         events.append(" ".join(cmd))
         proc = MagicMock()
-        proc.communicate = AsyncMock(return_value=(b"", b""))
+        out = stations if cmd[0] == "iw" else b""
+        proc.communicate = AsyncMock(return_value=(out, b""))
         return proc
 
     mocker.patch("raceflag.wifi_manager.asyncio.sleep", side_effect=fake_sleep)
     mocker.patch("raceflag.wifi_manager.asyncio.create_subprocess_exec", side_effect=run)
-    mocker.patch.object(manager, "_check_configured_available", new=AsyncMock(return_value=True))
     # no address on entering a round; `address` is what is there after a rejoin attempt
     mocker.patch.object(manager, "_has_network_address",
                         side_effect=lambda: bool(address and events and events[-1] == "connect"))
@@ -246,14 +246,17 @@ async def test_failed_rejoins_never_forget_the_saved_network(manager, mocker, tm
     await manager._monitor_loop()
     assert (manager._config.wifi_ssid, manager._config.wifi_password) == ("MyNet", "secret")
     # three tries 2 minutes apart, then every 10 minutes so setup stays usable
-    assert tried == [0, 1, 2, 7, 12, 17, 22, 27]
+    assert tried == [1, 2, 3, 8, 13, 18, 23, 28]
 
 
 @pytest.mark.asyncio
 async def test_rejoin_waits_for_a_fresh_network_list(manager, mocker):
     events, _ = _hotspot_loop(manager, mocker, cycles=1, connects=True)
     await manager._monitor_loop()
-    assert events[:4] == ["sleep 3", "nmcli device wifi rescan", "sleep 5", "connect"]
+    # setup stays up for a full round first, then NM gets time to see the networks
+    start = events.index("sleep 3")
+    assert events[0] == "sleep 120"
+    assert events[start:start + 4] == ["sleep 3", "nmcli device wifi rescan", "sleep 5", "connect"]
     assert manager._ever_connected is True
     manager.enable_hotspot.assert_not_called()
 
@@ -271,7 +274,6 @@ async def test_monitor_loop_resets_attempt_count_on_successful_reconnect(manager
     async def mock_connect():
         manager._running = False
         return True
-    mocker.patch.object(manager, "_check_configured_available", new=AsyncMock(return_value=True))
     mocker.patch.object(manager, "_connect_to_configured", side_effect=mock_connect)
     mocker.patch.object(manager, "disable_hotspot", new=AsyncMock())
     mocker.patch.object(manager, "enable_hotspot", new=AsyncMock())
@@ -290,3 +292,29 @@ async def test_start_enables_hotspot_when_initial_connect_fails(manager, mocker)
     mocker.patch.object(manager, "_monitor_loop", new=AsyncMock())
     await manager.start()
     manager.enable_hotspot.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_no_rejoin_try_while_someone_is_on_the_setup_network(manager, mocker):
+    _, tried = _hotspot_loop(manager, mocker, cycles=6, connects=True,
+                             stations=b"Station aa:bb:cc:dd:ee:ff (on wlan0)\n")
+    await manager._monitor_loop()
+    assert tried == []
+    manager.disable_hotspot.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_no_rejoin_try_without_a_saved_network(manager, mocker):
+    manager._config.wifi_ssid = ""
+    _, tried = _hotspot_loop(manager, mocker, cycles=4, connects=True)
+    await manager._monitor_loop()
+    assert tried == []
+    manager.disable_hotspot.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_failed_try_refreshes_the_setup_page_network_list(manager, mocker):
+    _hotspot_loop(manager, mocker, cycles=2, connects=False)
+    mocker.patch.object(manager, "scan", new=AsyncMock(return_value=["MyNet", "Other"]))
+    await manager._monitor_loop()
+    assert manager._scan_cache == ["MyNet", "Other"]

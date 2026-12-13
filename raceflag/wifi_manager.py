@@ -202,6 +202,9 @@ class WiFiManager:
         fail_count = 0
         while self._running:
             if self._hotspot_active:
+                await asyncio.sleep(120)  # setup stays up at least this long between tries
+                if not self._hotspot_active:
+                    continue  # a new setup took over meanwhile
                 if await self._has_network_address():
                     # A routable IP is present — NM reconnected independently of RaceFlag
                     # (happens when config has stale credentials but NM already has the
@@ -211,23 +214,8 @@ class WiFiManager:
                     self._connected = True
                     self._ever_connected = True
                     await self._sync_nm_wifi_to_config()
-                else:
-                    self._rounds_since_attempt += 1
-                    # A try takes the setup hotspot down for a while, so after a few failures
-                    # try less often. The saved network is never forgotten.
-                    due = (self._hotspot_attempt_count < MAX_HOTSPOT_ATTEMPTS
-                           or self._rounds_since_attempt >= SLOW_RETRY_ROUNDS)
-                    if due and await self._check_configured_available():
-                        self._rounds_since_attempt = 0
-                        await self.disable_hotspot()
-                        if await self._rejoin():
-                            self._hotspot_attempt_count = 0
-                            self._connected = True
-                            self._ever_connected = True
-                        else:
-                            self._hotspot_attempt_count += 1
-                            await self.enable_hotspot()
-                await asyncio.sleep(120)
+                elif self._config.wifi_ssid:
+                    await self._retry_saved_network()
             else:
                 ok = await self._check_connectivity()
                 if ok:
@@ -256,17 +244,40 @@ class WiFiManager:
         """
         return await self._has_network_address()
 
-    async def _check_configured_available(self) -> bool:
-        if not self._config.wifi_ssid:
-            return False
+    async def _retry_saved_network(self) -> None:
+        """Leave setup mode briefly and try the saved network. The Pi can't scan while it
+        is broadcasting, so it can't look first; it has to try."""
+        self._rounds_since_attempt += 1
+        # After a few failures try less often. The saved network is never forgotten.
+        if (self._hotspot_attempt_count >= MAX_HOTSPOT_ATTEMPTS
+                and self._rounds_since_attempt < SLOW_RETRY_ROUNDS):
+            return
+        if await self._setup_in_use():
+            return  # don't cut off someone who is setting the unit up
+        self._rounds_since_attempt = 0
+        await self.disable_hotspot()
+        if await self._rejoin():
+            self._hotspot_attempt_count = 0
+            self._connected = True
+            self._ever_connected = True
+            return
+        self._hotspot_attempt_count += 1
+        # The list cached for the setup page may predate the router coming back.
+        live = await self.scan()
+        if live:
+            self._scan_cache = live
+        await self.enable_hotspot()
+
+    async def _setup_in_use(self) -> bool:
+        """Is any phone or computer connected to the setup hotspot?"""
         try:
             proc = await asyncio.create_subprocess_exec(
-                "iwlist", "wlan0", "scan",
+                "iw", "dev", "wlan0", "station", "dump",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
             stdout, _ = await proc.communicate()
-            return self._config.wifi_ssid.encode() in stdout
+            return b"Station " in stdout
         except Exception:
             return False
 
