@@ -15,7 +15,7 @@ All notable changes to RaceFlag are documented here.
 - Pausing a replay while the session clock is stopped (red flag, between qualifying parts) no longer takes time off the clock
 
 ### Changed
-- The slider now goes with the page: **LED Delay** on Live Race, **Replay Offset** (formerly Sync Offset) on Replay, loaded or not. It no longer switches when a replay loads, and shows the box's current offset after a reload. `/api/state` adds `replay_offset`
+- The slider now goes with the page: **LED Delay** on Live Race, **Sync Offset** on Replay, loaded or not. It no longer switches when a replay loads, and shows the box's current offset after a reload. `/api/state` adds `replay_offset`
 
 ### Added
 - **"Can't reach RaceFlag" banner** when updates stop for about 6 seconds, saying how old the information is; it clears by itself

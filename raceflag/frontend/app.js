@@ -105,7 +105,7 @@ function _syncDelayBar(isReplay, data) {
   if (isReplay !== _barIsReplay) {
     _barIsReplay = isReplay;
     _shownOffset = null;
-    document.getElementById('delay-label').textContent = isReplay ? 'Replay Offset' : 'LED Delay';
+    document.getElementById('delay-label').textContent = isReplay ? 'Sync Offset' : 'LED Delay';
     slider.min = isReplay ? -30 : 0;
     slider.max = isReplay ? 30 : 90;
     slider.step = isReplay ? 1 : 0.1;
@@ -518,7 +518,7 @@ async function loadSettings() {
     }
     const cfg = await configResp.json();
     _applyLedConfig(cfg);
-    if (!_barIsReplay) {  // on the Replay page the slider is the Replay Offset
+    if (!_barIsReplay) {  // on the Replay page the slider is the Sync Offset
       const slider = document.getElementById('delay-slider');
       slider.value = cfg.delay_seconds ?? 0;
       document.getElementById('delay-value').textContent = slider.value;
