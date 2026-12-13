@@ -7,6 +7,7 @@ All notable changes to RaceFlag are documented here.
 ## [Unreleased]
 
 ### Fixed
+- Stop, Pause and the page keep responding when replay playback falls behind; they could be ignored until it caught up
 - **The saved Wi-Fi network is no longer deleted** after three failed automatic rejoins. It is kept until a new one is entered (or the reset button is held). Automatic rejoining now works: it used to look for the network while broadcasting the setup network, which the Pi can't do, so it now leaves setup mode briefly and tries. Every 2 minutes, after three failures every 10, and never while a device is connected to the setup network
 - Connecting partway through a live session (or reconnecting) counts the session clock from when F1 read it, not from when it arrived. Not yet seen against a live feed
 - The remaining-time clock no longer jumps between Pause and Play when the phone or computer's clock differs from the box's, and counts down smoothly. `/api/state` adds `server_time`

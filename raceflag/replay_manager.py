@@ -444,6 +444,10 @@ class ReplayManager:
             if race_time < 0:
                 continue
 
+            # Always give buttons and page requests a turn: when playback is behind, events
+            # are due back to back and it would otherwise hold the box until it caught up.
+            await asyncio.sleep(0)
+
             # Wait until the wall clock matches this event's race time (accounting for
             # pause durations and the sync offset slider)
             while True:

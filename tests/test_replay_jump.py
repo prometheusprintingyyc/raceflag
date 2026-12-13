@@ -287,3 +287,35 @@ def test_pause_says_which_part_it_is_in(tmp_path):
         client.post("/api/replay/pause")
         assert client.get("/api/state").json()["replay_jump"]["part"] == 2
     rm.part_at.assert_called_once_with(2000.0)
+
+
+# ── Buttons must answer even when playback has fallen behind ────────────────
+
+@pytest.mark.asyncio
+async def test_playback_that_is_behind_still_lets_stop_in():
+    fed = []
+    rm = ReplayManager(on_feed=lambda topic, data, snapshot: fed.append(topic))
+    rm._events = [(0.0, "TimingData", {})] * 500  # all overdue at once
+    await rm.play()
+    await asyncio.sleep(0)   # playback starts
+    await asyncio.sleep(0)   # and a button press gets its turn
+    assert len(fed) < 500
+    rm.stop()
+    done = len(fed)
+    await asyncio.sleep(0.02)
+    assert len(fed) == done
+
+
+@pytest.mark.asyncio
+async def test_pause_takes_effect_while_catching_up():
+    fed = []
+    rm = ReplayManager(on_feed=lambda topic, data, snapshot: fed.append(topic))
+    rm._events = [(0.0, "TimingData", {})] * 500
+    await rm.play()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    rm.pause()
+    done = len(fed)
+    await asyncio.sleep(0.05)
+    assert len(fed) == done < 500
+    rm.stop()
