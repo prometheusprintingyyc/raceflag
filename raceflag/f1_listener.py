@@ -4,7 +4,7 @@ import json
 import logging
 import time
 from dataclasses import replace as _replace
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
 
 import httpx
@@ -93,6 +93,20 @@ def parse_race_control(data: dict) -> RaceControlMessage:
         message=str(data.get("Message", "")),
         flag_color=FLAG_COLOR_MAP.get(flag_key),
     )
+
+
+def _reading_time(utc) -> datetime:
+    """When F1 read the session clock. The last reading is re-sent to a box that connects
+    mid-session, so it can be many minutes old. Without a believable time (missing, ahead
+    of the box's clock, or older than any session) it is taken as just read."""
+    now = datetime.now(timezone.utc)
+    try:
+        whole, _, fraction = str(utc).rstrip("Z").partition(".")
+        read = datetime.strptime(whole, "%Y-%m-%dT%H:%M:%S").replace(
+            tzinfo=timezone.utc, microsecond=int(fraction[:6].ljust(6, "0")))
+    except ValueError:
+        return now
+    return read if timedelta(0) <= now - read <= timedelta(hours=6) else now
 
 
 class F1Listener:
@@ -276,11 +290,14 @@ class F1Listener:
                 total_laps=int(data.get("TotalLaps", session.total_laps)),
             ))
         elif topic == "ExtrapolatedClock":
-            now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+            running = bool(data.get("Extrapolating", False))
+            # A replay's Utc is from race day; its clock counts from when it is played.
+            live = running and not _bypass_suspended
+            taken = _reading_time(data.get("Utc") if live else None)
             self._state.set_session(_replace(self._state.session,
                 time_remaining=str(data.get("Remaining", "")),
-                time_remaining_at=now_utc,
-                extrapolating=bool(data.get("Extrapolating", False)),
+                time_remaining_at=taken.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+                extrapolating=running,
             ))
         elif topic == "DriverList":
             _deep_update(self._driver_list, data)

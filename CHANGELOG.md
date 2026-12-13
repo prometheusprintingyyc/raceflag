@@ -7,6 +7,7 @@ All notable changes to RaceFlag are documented here.
 ## [Unreleased]
 
 ### Fixed
+- Connecting partway through a live session (or reconnecting) counts the session clock from when F1 read it, not from when it arrived. Not yet seen against a live feed
 - The remaining-time clock no longer jumps between Pause and Play when the phone or computer's clock differs from the box's, and counts down smoothly. `/api/state` adds `server_time`
 - Pausing a replay while the session clock is stopped (red flag, between qualifying parts) no longer takes time off the clock
 

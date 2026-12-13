@@ -513,3 +513,49 @@ def test_empty_stint_list_clears_the_tyre():
     listener, state = _tyre_listener([{"Compound": "SOFT"}])
     listener._handle_feed("TimingAppData", {"Lines": {"1": {"Stints": []}}}, is_snapshot=True)
     assert state.driver_positions[0].tyre == ""
+
+
+# ── The session clock counts from when F1 read it (feature 005) ─────────────
+
+def _clock_stamp(data, replay=False):
+    from datetime import datetime, timezone
+    from raceflag.f1_listener import F1Listener
+    from raceflag.state import AppState
+
+    state = AppState()
+    listener = F1Listener(state=state, on_track_status_change=lambda *_: None)
+    if replay:
+        listener.process_replay_event("ExtrapolatedClock", data, True)
+    else:
+        listener._handle_feed("ExtrapolatedClock", data, True)
+    taken = datetime.fromisoformat(state.session.time_remaining_at.replace("Z", "+00:00"))
+    return (datetime.now(timezone.utc) - taken).total_seconds()
+
+
+def _ago(seconds, digits=7):
+    from datetime import datetime, timedelta, timezone
+    t = datetime.now(timezone.utc) - timedelta(seconds=seconds)
+    fraction = (f"{t.microsecond:06d}" + "0")[:digits]
+    return t.strftime("%Y-%m-%dT%H:%M:%S") + (f".{fraction}" if digits else "") + "Z"
+
+
+@pytest.mark.parametrize("digits", [0, 3, 7])
+def test_running_clock_joined_late_counts_from_f1s_time(digits):
+    age = _clock_stamp({"Utc": _ago(1200, digits), "Remaining": "01:00:00", "Extrapolating": True})
+    assert age == pytest.approx(1200, abs=2)
+
+
+@pytest.mark.parametrize("data", [
+    {"Remaining": "01:00:00", "Extrapolating": True},                              # no time given
+    {"Utc": "nonsense", "Remaining": "01:00:00", "Extrapolating": True},
+    {"Utc": _ago(-600), "Remaining": "01:00:00", "Extrapolating": True},           # in the future
+    {"Utc": _ago(30 * 3600), "Remaining": "01:00:00", "Extrapolating": True},      # box clock wrong
+    {"Utc": _ago(1200), "Remaining": "01:00:00", "Extrapolating": False},          # stopped clock
+])
+def test_clock_without_a_usable_time_counts_from_arrival(data):
+    assert _clock_stamp(data) == pytest.approx(0, abs=2)
+
+
+def test_replayed_clock_ignores_the_races_own_time():
+    data = {"Utc": _ago(1200), "Remaining": "01:00:00", "Extrapolating": True}
+    assert _clock_stamp(data, replay=True) == pytest.approx(0, abs=2)
