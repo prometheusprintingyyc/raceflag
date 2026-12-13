@@ -261,15 +261,17 @@ def test_wait_for_restart_needs_the_unit_to_go_away():
     port = free_port()
     holder = {}
 
+    # Back only well after the first poll has given up: Windows retries a refused connection
+    # for about 2 s, so a server that returns sooner is never seen to be gone.
     def later():
-        time.sleep(2.5)
+        time.sleep(8)
         holder["srv"] = start_server("0.2.35", port)
 
     t = threading.Thread(target=later)
     t.start()
     try:
         got = ps_json(f"Wait-ForRestart -Address 127.0.0.1 -Port {port} -Version 0.2.35 "
-                      "-WaitSeconds 12 -PollSeconds 1", timeout=90)
+                      "-WaitSeconds 30 -PollSeconds 1", timeout=90)
         assert got is True
     finally:
         t.join()
