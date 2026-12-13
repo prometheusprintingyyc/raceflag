@@ -542,6 +542,7 @@ def create_app(
             nonlocal _jumped
             _jumped = False
             replay_manager.stop()
+            state.set_replay_offset(0)  # stop() cleared the manager's
             _clear_load_result()
             if listener is not None:
                 listener.suspended = False
@@ -556,6 +557,7 @@ def create_app(
         @app.post("/api/replay/offset")
         async def set_replay_offset(req: ReplayOffsetRequest):
             replay_manager.set_sync_offset(req.seconds)
+            state.set_replay_offset(req.seconds)
             return {"offset_seconds": req.seconds}
 
     def _asset_tag(filename: str) -> str:

@@ -937,3 +937,12 @@ def test_state_says_what_time_the_box_thinks_it_is(client):
     before = datetime.now(timezone.utc)
     stamp = datetime.fromisoformat(client.get("/api/state").json()["server_time"].replace("Z", "+00:00"))
     assert abs((stamp - before).total_seconds()) < 2
+
+
+def test_state_reports_the_replay_offset_until_stop(client_with_replay):
+    offset = lambda: client_with_replay.get("/api/state").json()["replay_offset"]
+    assert offset() == 0
+    client_with_replay.post("/api/replay/offset", json={"seconds": 7})
+    assert offset() == 7
+    client_with_replay.post("/api/replay/stop")
+    assert offset() == 0

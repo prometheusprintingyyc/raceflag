@@ -93,6 +93,39 @@ document.addEventListener('visibilitychange', () => {
 });
 // ── Lost contact end ────────────────────────────────────────────────────────
 
+// ── Delay bar ───────────────────────────────────────────────────────────────
+// One slider, two jobs, chosen by the page it is on: LED Delay on Live Race, Replay
+// Offset on Replay, whether or not a replay is loaded.
+let _barIsReplay = null;    // not set up yet
+let _shownOffset = null;   // last offset taken from the box, so a poll doesn't undo a drag
+
+function _syncDelayBar(isReplay, data) {
+  const slider = document.getElementById('delay-slider');
+  const value = document.getElementById('delay-value');
+  if (isReplay !== _barIsReplay) {
+    _barIsReplay = isReplay;
+    _shownOffset = null;
+    document.getElementById('delay-label').textContent = isReplay ? 'Replay Offset' : 'LED Delay';
+    slider.min = isReplay ? -30 : 0;
+    slider.max = isReplay ? 30 : 90;
+    slider.step = isReplay ? 1 : 0.1;
+    document.getElementById('btn-delay-sync').hidden = isReplay;
+    if (isReplay) {
+      document.getElementById('delay-sync-msg').hidden = true;
+    } else {
+      slider.value = _savedDelay;
+      value.textContent = _savedDelay;
+    }
+  }
+  const offset = data.replay_offset || 0;
+  if (isReplay && offset !== _shownOffset) {
+    _shownOffset = offset;
+    slider.value = offset;
+    value.textContent = offset;
+  }
+}
+// ── Delay bar end ───────────────────────────────────────────────────────────
+
 async function fetchState() {
   try {
     const resp = await fetch('/api/state');
@@ -164,27 +197,8 @@ function updateUI(data) {
   const newReplayMode = !!data.replay_mode;
   if (newReplayMode !== replayMode) {
     replayMode = newReplayMode;
-    const slider = document.getElementById('delay-slider');
-    const label = document.getElementById('delay-label');
-    if (replayMode) {
-      label.textContent = 'Sync Offset';
-      slider.min = -30;
-      slider.max = 30;
-      slider.step = 1;
-      document.getElementById('btn-delay-sync').hidden = true;
-      document.getElementById('delay-sync-msg').hidden = true;
-      slider.value = 0;
-      document.getElementById('delay-value').textContent = '0';
-    } else {
-      label.textContent = 'LED Delay';
-      slider.min = 0;
-      slider.max = 90;
-      slider.step = 0.1;
-      document.getElementById('btn-delay-sync').hidden = false;
-      slider.value = _savedDelay;
-      document.getElementById('delay-value').textContent = _savedDelay;
-    }
   }
+  _syncDelayBar(isReplay, data);
 
   const color = data.flag_color || '#444';
   const status = (data.track_status || 'unknown').replace(/_/g, ' ').toUpperCase();
@@ -356,7 +370,7 @@ document.getElementById('delay-slider').addEventListener('input', function () {
 });
 document.getElementById('delay-slider').addEventListener('change', async function () {
   const val = parseFloat(this.value);
-  if (replayMode) {
+  if (_barIsReplay) {
     await fetch('/api/replay/offset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -504,7 +518,7 @@ async function loadSettings() {
     }
     const cfg = await configResp.json();
     _applyLedConfig(cfg);
-    if (!replayMode) {  // in replay the slider is the Sync Offset
+    if (!_barIsReplay) {  // on the Replay page the slider is the Replay Offset
       const slider = document.getElementById('delay-slider');
       slider.value = cfg.delay_seconds ?? 0;
       document.getElementById('delay-value').textContent = slider.value;
