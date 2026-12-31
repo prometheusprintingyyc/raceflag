@@ -7,6 +7,8 @@ All notable changes to RaceFlag are documented here.
 ## [Unreleased]
 
 ### Fixed
+- **Wi-Fi power saving is turned off** while the unit is connected. It stalled the page and the live feed for up to 10 seconds at a time. Nothing is saved to the system
+- The Gap column is filled in during practice and qualifying (gap to the car ahead; in qualifying, for the current part). It was empty outside races
 - Jumping before the first Play no longer closes the session when an earlier replay had run to its end
 - Stop, Pause and the page keep responding when replay playback falls behind; they could be ignored until it caught up
 - **The saved Wi-Fi network is no longer deleted** after three failed automatic rejoins. It is kept until a new one is entered (or the reset button is held). Automatic rejoining now works: it used to look for the network while broadcasting the setup network, which the Pi can't do, so it now leaves setup mode briefly and tries. Every 2 minutes, after three failures every 10, and never while a device is connected to the setup network
@@ -18,7 +20,7 @@ All notable changes to RaceFlag are documented here.
 - The slider now goes with the page: **LED Delay** on Live Race, **Sync Offset** on Replay, loaded or not. It no longer switches when a replay loads, and shows the box's current offset after a reload. `/api/state` adds `replay_offset`
 
 ### Added
-- **"Can't reach RaceFlag" banner** when updates stop for about 6 seconds, saying how old the information is; it clears by itself
+- **Settings says when the page can't reach RaceFlag**: after about 6 seconds without an update, the Live timing feed row shows "Can't reach RaceFlag" and for how long, and the session clock stops counting; both clear by themselves
 - **A replay stops by itself** 2 minutes after the session finishes (after Q3 in qualifying) and returns to the picker
 - **Jump to a point in a replay**: a **Jump to** box under Play/Resume. Type the lap your recording shows (races and sprints) or the time left (practice and qualifying, with Q1/Q2/Q3), press **Go**, then start both together. Positions, weather, messages, clock and flag show as they were at that moment. Go never starts playback; pause first to jump during a replay. Not yet tried against a real session on a unit. New route `POST /api/replay/jump`; `/api/state` adds `replay_jump`. Pausing fills the box with the lap or time left you paused at, and selects the qualifying part
 - **Replay practice and qualifying too**: the replay bar now has **Season** (2026 or 2025), **Grand Prix** and **Session** menus with a large Load button, in place of one list of races. It opens on the latest finished session. Practice and qualifying playback has not been tried on a unit yet. `GET /api/replay/sessions` takes `?year=`, returns every finished session newest first, and adds `meeting`, `session` and `round`
@@ -28,7 +30,7 @@ All notable changes to RaceFlag are documented here.
 ### Fixed
 - **Next Race card between seasons**: instead of a bare dash it now reads **Season complete – 2027 calendar coming soon**, and round 1 of the new season appears by itself once the calendar is published (the box also checks next year's). It also shows before the new season has any standings. A failed calendar download keeps the last race shown and retries in a minute instead of leaving the card blank for 4 hours, and the countdown is cleared when there is no race. `GET /api/state` `next_race` gains `awaiting_season`
 - **Tyre column filled in from the start**: after connecting (or loading a replay) each driver's current tyre shows straight away, instead of staying blank until a pit stop
-- **Pit exit open shows green**: Q2 and Q3 starts (and other session starts on an already clear track) no longer sit on `unknown`. `PIT EXIT OPEN` from race control while no flag is showing turns the page green and plays All Clear, after the LED delay; during a flag it changes nothing
+- **Pit exit open shows green**: Q2 and Q3 starts (and other session starts on an already clear track) no longer sit on `unknown`. `PIT EXIT OPEN` from race control while no flag is showing turns the page green and flashes the LEDs green (the race start's flash, not All Clear's green/red), after the LED delay; during a flag it changes nothing
 - **Lowering the LED delay no longer brings back an old flag**: a change still waiting on the old, longer delay is skipped if a newer one has already been shown
 - **Replay of races whose timing data passes 24 hours** (2026 Mexico City GP): timestamps with a day prefix are read, and data from an earlier session before a gap of 6 hours or more is dropped, so the race loads with its positions and starts at its own lights-out
 - **Replay survives reopening the page**: a replay keeps playing on the unit when the page is closed, but tapping **Replay** to get its controls back used to stop it without asking (the race list loader called `/api/replay/stop` first). The Replay button now only lists races when no replay is loaded, and a page opened while a replay is loading, ready, playing or paused goes straight to the Replay tab with its controls, the race name and (while loading) the Load percentage. The race list loader no longer stops anything. Page-only change (`app.js`); no API or update-path changes

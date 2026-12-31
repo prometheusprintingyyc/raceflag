@@ -318,3 +318,71 @@ async def test_failed_try_refreshes_the_setup_page_network_list(manager, mocker)
     mocker.patch.object(manager, "scan", new=AsyncMock(return_value=["MyNet", "Other"]))
     await manager._monitor_loop()
     assert manager._scan_cache == ["MyNet", "Other"]
+
+
+# ── Wi-Fi power saving (feature 007) ────────────────────────────────────────
+
+def _one_monitor_pass(manager, mocker, connected):
+    mocker.patch.object(manager, "_check_connectivity", AsyncMock(return_value=connected))
+
+    async def stop_after_first_sleep(_seconds):
+        manager._running = False
+
+    mocker.patch("raceflag.wifi_manager.asyncio.sleep", side_effect=stop_after_first_sleep)
+    manager._running = True
+
+
+@pytest.mark.asyncio
+async def test_power_saving_is_turned_off_while_connected(manager, mocker):
+    proc = MagicMock()
+    proc.wait = AsyncMock(return_value=0)
+    run = mocker.patch("raceflag.wifi_manager.asyncio.create_subprocess_exec", return_value=proc)
+    _one_monitor_pass(manager, mocker, connected=True)
+    await manager._monitor_loop()
+    assert run.call_args.args == ("iw", "wlan0", "set", "power_save", "off")
+
+
+@pytest.mark.asyncio
+async def test_power_saving_is_left_alone_without_a_connection(manager, mocker):
+    off = mocker.patch.object(manager, "_power_save_off", AsyncMock())
+    _one_monitor_pass(manager, mocker, connected=False)
+    await manager._monitor_loop()
+    off.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_power_saving_is_left_alone_in_setup_mode(manager, mocker):
+    off = mocker.patch.object(manager, "_power_save_off", AsyncMock())
+    mocker.patch.object(manager, "_has_network_address", AsyncMock(return_value=False))
+    mocker.patch.object(manager, "_retry_saved_network", AsyncMock())
+    manager._hotspot_active = True
+
+    async def stop_after_first_sleep(_seconds):
+        manager._running = False
+
+    mocker.patch("raceflag.wifi_manager.asyncio.sleep", side_effect=stop_after_first_sleep)
+    manager._running = True
+    await manager._monitor_loop()
+    off.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_iw_is_ignored(manager, mocker):
+    mocker.patch("raceflag.wifi_manager.asyncio.create_subprocess_exec", side_effect=FileNotFoundError)
+    await manager._power_save_off()
+
+
+@pytest.mark.asyncio
+async def test_a_hung_iw_is_killed(manager, mocker):
+    mocker.patch("raceflag.wifi_manager.POWER_SAVE_TIMEOUT", 0.01)
+    proc = MagicMock()
+    killed = asyncio.Event()
+    proc.kill = MagicMock(side_effect=killed.set)
+
+    async def wait():
+        await killed.wait()
+
+    proc.wait = wait
+    mocker.patch("raceflag.wifi_manager.asyncio.create_subprocess_exec", return_value=proc)
+    await asyncio.wait_for(manager._power_save_off(), timeout=2)
+    proc.kill.assert_called_once_with()

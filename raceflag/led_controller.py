@@ -422,7 +422,7 @@ class LEDController:
     def _render_flag_or_idle(self) -> None:
         """Existing flag / timed-effect / idle-chase rendering ("normal" output)."""
         if self._timed_effect:
-            if self._timed_effect == "race_start":
+            if self._timed_effect in ("race_start", "green_flag"):
                 self._step_race_start_animation()
             elif self._timed_effect == "checkered":
                 self._step_checkered_animation()

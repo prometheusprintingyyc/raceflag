@@ -117,6 +117,7 @@ class F1Listener:
         self._driver_list: dict = {}
         self._timing_lines: dict = {}
         self._timing_app_lines: dict = {}
+        self._session_part = 0  # qualifying: 1, 2 or 3 (Q1-Q3); 0 otherwise
         self._bulk = False  # true while rebuild() applies a batch
         self.suspended: bool = False
 
@@ -137,6 +138,13 @@ class F1Listener:
             if racing_number not in self._timing_lines:
                 self._timing_lines[racing_number] = {}
             _deep_update(self._timing_lines[racing_number], line)
+            # Qualifying: one set of gaps per part, a list in snapshots and patched
+            # by number afterwards (like the tyre stints below).
+            stats = self._timing_lines[racing_number].get("Stats")
+            if isinstance(stats, list):
+                self._timing_lines[racing_number]["Stats"] = {
+                    str(i): part for i, part in enumerate(stats)
+                }
 
     def _merge_timing_app_lines(self, data: dict) -> None:
         """Merge a TimingAppData update into the accumulated per-driver state."""
@@ -156,6 +164,25 @@ class F1Listener:
                 self._timing_app_lines[racing_number]["Stints"] = {
                     str(i): stint for i, stint in enumerate(stints)
                 }
+
+    def _current_gap(self, line: dict) -> str:
+        """Gap to the car ahead, else to the leader. Each session type names it differently."""
+        if self._session_part:
+            stats = line.get("Stats")
+            part = stats.get(str(self._session_part - 1)) if isinstance(stats, dict) else None
+            line = part if isinstance(part, dict) else {}
+        for key in (
+            "IntervalToPositionAhead",                            # race
+            "GapToLeader",
+            "TimeDiffToPositionAhead", "TimeDifftoPositionAhead",  # practice, qualifying
+            "TimeDiffToFastest",
+        ):
+            value = line.get(key, "")
+            if isinstance(value, dict):
+                value = value.get("Value", "")
+            if value:
+                return str(value)
+        return ""
 
     def _current_tyre(self, racing_number: str) -> str:
         stints = self._timing_app_lines.get(racing_number, {}).get("Stints", {})
@@ -183,11 +210,6 @@ class F1Listener:
                 continue
             if pos == 0:
                 continue
-            interval = line.get("IntervalToPositionAhead", {})
-            gap = interval.get("Value", "") if isinstance(interval, dict) else ""
-            if not gap:
-                gap_to_leader = line.get("GapToLeader", "")
-                gap = gap_to_leader.get("Value", "") if isinstance(gap_to_leader, dict) else str(gap_to_leader or "")
             last_lap = line.get("LastLapTime", "")
             if isinstance(last_lap, dict):
                 last_lap = last_lap.get("Value", "")
@@ -201,7 +223,7 @@ class F1Listener:
                 full_name=driver_info.get("FullName", "").title(),
                 team=team,
                 team_color=TEAM_COLORS.get(team, team_colour),
-                gap=str(gap),
+                gap=self._current_gap(line),
                 last_lap_time=str(last_lap),
                 tyre=self._current_tyre(racing_number),
                 pit_count=pit_count,
@@ -211,6 +233,11 @@ class F1Listener:
             self._state.set_driver_positions(positions)
 
     def _update_driver_positions(self, data: dict) -> None:
+        if "SessionPart" in data:
+            try:
+                self._session_part = int(data["SessionPart"] or 0)
+            except (ValueError, TypeError):
+                self._session_part = 0
         self._merge_timing_lines(data)
         self._rebuild_positions()
 
@@ -282,7 +309,7 @@ class F1Listener:
                         # new TrackStatus; this message is the only sign (feature 005).
                         self._state.set_track_status("track_clear")
                         if self._on_track_status_change and not is_snapshot:
-                            self._on_track_status_change("track_clear")
+                            self._on_track_status_change("pit_exit_open")
         elif topic == "LapCount":
             session = self._state.session
             self._state.set_session(_replace(session,
@@ -435,6 +462,7 @@ class F1Listener:
         self._driver_list = {}
         self._timing_lines = {}
         self._timing_app_lines = {}
+        self._session_part = 0
         self._state.set_driver_positions([])
         self._state.clear_time_remaining()
 

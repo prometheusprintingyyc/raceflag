@@ -59,21 +59,15 @@ function _setClock(s, serverTime) {
 }
 
 // ── Lost contact ────────────────────────────────────────────────────────────
-// Updates stopping would otherwise just look like a frozen page.
+// Shown only in Settings: short gaps are common and not worth interrupting the page for.
 const LOST_AFTER_MS = 6000;   // three missed polls
 let _lastHeard = Date.now();
 let _shownSince = Date.now();  // a tab left in the background gets a moment on return
 let _contactLost = false;
 
-function _setContactLost(lost) {
-  _contactLost = lost;
-  document.getElementById('lost-contact').style.display = lost ? 'block' : 'none';
-  document.body.classList.toggle('stale', lost);
-}
-
 function _heardFromBox() {
   _lastHeard = Date.now();
-  if (_contactLost) _setContactLost(false);
+  _contactLost = false;  // updateUI rewrites the status
 }
 
 // By elapsed time, not failed requests: a request can hang for minutes without failing.
@@ -81,9 +75,10 @@ function _checkContact() {
   if (document.hidden || Date.now() - Math.max(_lastHeard, _shownSince) < LOST_AFTER_MS) return;
   const seconds = Math.round((Date.now() - _lastHeard) / 1000);
   const minutes = Math.floor(seconds / 60);
-  document.getElementById('lost-contact-age').textContent =
-    minutes ? `${minutes} minute${minutes > 1 ? 's' : ''}` : `${seconds} seconds`;
-  _setContactLost(true);
+  const age = minutes ? `${minutes} minute${minutes > 1 ? 's' : ''}` : `${seconds} seconds`;
+  _contactLost = true;
+  const feedEl = document.getElementById('feed-status');
+  if (feedEl) feedEl.innerHTML = `<span style="color:#FF5252">Can't reach RaceFlag for ${age}</span>`;
 }
 
 document.addEventListener('visibilitychange', () => {

@@ -34,6 +34,7 @@ CONNECT_FAIL_THRESHOLD = 2
 RECONNECT_FAIL_THRESHOLD = 10
 MAX_HOTSPOT_ATTEMPTS = 3  # quick rejoin tries before slowing down
 SLOW_RETRY_ROUNDS = 5     # then one try per this many 2-minute rounds
+POWER_SAVE_TIMEOUT = 5
 
 
 class WiFiManager:
@@ -222,6 +223,7 @@ class WiFiManager:
                     fail_count = 0
                     self._connected = True
                     self._ever_connected = True
+                    await self._power_save_off()
                 else:
                     fail_count += 1
                     self._connected = False
@@ -243,6 +245,24 @@ class WiFiManager:
         that block outbound ping don't cause false connectivity failures.
         """
         return await self._has_network_address()
+
+    async def _power_save_off(self) -> None:
+        """Wi-Fi power saving stalls the page and the live feed for seconds at a time.
+        Repeated while connected because a reconnect can turn it back on. Nothing is
+        saved to the system, and a failure leaves the unit as it was."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "iw", "wlan0", "set", "power_save", "off",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=POWER_SAVE_TIMEOUT)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+        except Exception as e:
+            logger.debug("Could not turn Wi-Fi power saving off: %s", e)
 
     async def _retry_saved_network(self) -> None:
         """Leave setup mode briefly and try the saved network. The Pi can't scan while it

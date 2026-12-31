@@ -9,7 +9,7 @@ from raceflag.state import IDLE_STATUSES
 
 logger = logging.getLogger(__name__)
 
-TIMED_EFFECTS = {"track_clear": 30.0, "race_start": 30.0, "checkered": 30.0}
+TIMED_EFFECTS = {"track_clear": 30.0, "race_start": 30.0, "green_flag": 30.0, "checkered": 30.0}
 RACE_SESSION_TYPES = frozenset({"race", "sprint"})
 
 
@@ -41,6 +41,9 @@ class FlagRouter:
         if status in IDLE_STATUSES:
             self._race_started = False
             self._red_since_start = False
+        if status == "pit_exit_open":
+            # A green flag, not an All Clear: it must not count as the race start.
+            return "track_clear", "green_flag"
         if status == "red_flag" and self._race_started:
             self._red_since_start = True
         if status == "race_start":

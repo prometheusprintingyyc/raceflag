@@ -457,7 +457,7 @@ def test_pit_exit_open_turns_an_idle_card_green(idle):
     listener, state, changes = _pit_listener(idle)
     listener._handle_feed("RaceControlMessages", _rc("GREEN LIGHT - PIT EXIT OPEN"))
     assert state.track_status == "track_clear"
-    assert changes == ["track_clear"]
+    assert changes == ["pit_exit_open"]
 
 
 @pytest.mark.parametrize("shown", ["track_clear", "yellow_flag", "red_flag", "checkered"])
@@ -559,3 +559,99 @@ def test_clock_without_a_usable_time_counts_from_arrival(data):
 def test_replayed_clock_ignores_the_races_own_time():
     data = {"Utc": _ago(1200), "Remaining": "01:00:00", "Extrapolating": True}
     assert _clock_stamp(data, replay=True) == pytest.approx(0, abs=2)
+
+
+# ── Gap column outside races ────────────────────────────────────────────────
+
+_TWO_DRIVERS = {
+    "1": {"Tla": "VER", "TeamName": "Red Bull Racing"},
+    "44": {"Tla": "HAM", "TeamName": "Ferrari"},
+}
+
+
+def _timing_listener():
+    state = AppState()
+    listener = F1Listener(state=state)
+    listener._driver_list = dict(_TWO_DRIVERS)
+    return state, listener
+
+
+def _gaps(state):
+    return {p.code: p.gap for p in state.driver_positions}
+
+
+def test_practice_gap_is_to_the_car_ahead():
+    state, listener = _timing_listener()
+    listener._handle_feed("TimingData", {"Lines": {
+        "1": {"Position": "1", "TimeDiffToFastest": "", "TimeDiffToPositionAhead": ""},
+        "44": {"Position": "2", "TimeDiffToFastest": "+0.400", "TimeDiffToPositionAhead": "+0.150"},
+    }})
+    assert _gaps(state) == {"VER": "", "HAM": "+0.150"}
+
+
+def test_qualifying_gap_comes_from_the_current_part():
+    state, listener = _timing_listener()
+    # A snapshot sends Stats as a list; later updates patch it by part number.
+    listener._handle_feed("TimingData", {"SessionPart": 1, "Lines": {
+        "1": {"Position": "1", "Stats": [{"TimeDiffToFastest": "", "TimeDifftoPositionAhead": ""}]},
+        "44": {"Position": "2", "Stats": [{"TimeDiffToFastest": "+0.300", "TimeDifftoPositionAhead": "+0.300"}]},
+    }})
+    assert _gaps(state)["HAM"] == "+0.300"
+
+    listener._handle_feed("TimingData", {"Lines": {
+        "44": {"Stats": {"0": {"TimeDifftoPositionAhead": "+0.200"}}},
+    }})
+    assert _gaps(state)["HAM"] == "+0.200"
+
+    listener._handle_feed("TimingData", {"SessionPart": 2, "Lines": {}})
+    listener._handle_feed("TimingData", {"Lines": {
+        "44": {"Stats": {"1": {"TimeDiffToFastest": "+0.111"}}},
+    }})
+    assert _gaps(state)["HAM"] == "+0.111"
+
+
+def test_qualifying_part_without_a_time_shows_no_gap():
+    state, listener = _timing_listener()
+    listener._handle_feed("TimingData", {"SessionPart": 2, "Lines": {
+        "44": {"Position": "16", "Stats": [{"TimeDifftoPositionAhead": "+0.050"}, {}]},
+    }})
+    assert _gaps(state)["HAM"] == ""
+
+
+def test_reset_forgets_the_qualifying_part():
+    state, listener = _timing_listener()
+    listener._handle_feed("TimingData", {"SessionPart": 3, "Lines": {}})
+    listener.reset_timing_state()
+    assert listener._session_part == 0
+
+
+def test_pit_exit_open_plays_the_green_flash_without_counting_as_the_start():
+    from unittest.mock import MagicMock
+    from raceflag.flag_router import FlagRouter
+    from raceflag.state import SessionInfo
+    state = AppState()
+    state.set_session(SessionInfo(session_type="Race", is_active=True))
+    state.set_replay_state(mode=True, status="playing")
+    led = MagicMock()
+    router = FlagRouter(state=state, led=led, config=None)
+
+    router.on_flag_change("pit_exit_open")
+
+    assert state.display_track_status == "track_clear"
+    led.trigger_timed.assert_called_once_with("green_flag", 30.0)
+    # The start itself must still play.
+    assert router.resolve("track_clear") == ("track_clear", "race_start")
+
+
+def test_green_flag_effect_renders_as_the_flashing_green():
+    from unittest.mock import MagicMock
+    from raceflag.led_controller import LEDController
+    led = LEDController.__new__(LEDController)
+    led._timed_effect = "green_flag"
+    led._step_race_start_animation = MagicMock()
+    led._step_track_clear_animation = MagicMock()
+
+    led._render_flag_or_idle()
+
+    led._step_race_start_animation.assert_called_once_with()
+    led._step_track_clear_animation.assert_not_called()
